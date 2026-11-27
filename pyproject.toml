@@ -1,0 +1,33 @@
+[project]
+name = "seclayer"
+version = "0.1.0"
+description = "Security event layer: air-domain events from ADS-B, verified with Copernicus, served via REST/MCP/webhooks"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.30",
+  "mcp>=1.8,<2",          # >=1.8 for streamable HTTP; 2.x renamed mcp.server.fastmcp, so keep <2
+  "httpx>=0.27",          # ADS-B / CDSE / OpenSanctions clients (T02, T03, T08, T10), webhook delivery (T11)
+  "h3>=4.1",
+  "polars>=1.9",
+  "pydantic>=2.8",
+  "pydantic-settings>=2.5",
+  "python-ulid>=3.0",
+  "pyyaml>=6.0",
+]
+
+[dependency-groups]
+dev = ["pytest>=8.3", "pytest-asyncio>=0.24", "respx>=0.21"]   # respx mocks httpx; httpx's TestClient needs no extra package
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/seclayer"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

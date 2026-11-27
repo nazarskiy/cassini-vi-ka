@@ -4,3 +4,5 @@ __pycache__/
 data/
 *.parquet
 .remember/
+.pytest_cache/
+*.tmp
