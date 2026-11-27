@@ -1,0 +1,127 @@
+# CLAUDE.md
+
+> **Main session:** you are the orchestrator. Follow [ORCHESTRATOR.md](ORCHESTRATOR.md).
+> **Subagent:** follow your brief. This file gives you project context and the Contract (§4).
+
+## 1. Task
+CASSINI Hackathon Prague, 27–29 Nov 2026, "Space for Peace and Resilience". **Track #3:** countering transnational crime and terrorism with space data.
+- **Deadline:** Sun 29 Nov 2026, 15:00 CET.
+- **Rule:** all project code is written during the event. Public libraries, APIs and pretrained models are fine. Never paste in code that existed before the event.
+- Brainstorm history and parked ideas: [docs/ideas/](docs/ideas/README.md).
+
+## 2. Goal
+Build a **security event layer**: European air-domain events detected from ADS-B, checked against Copernicus imagery, and served with evidence through MCP, REST and webhooks.
+
+On top of it, build a **watchlist-alerts app** that uses only the layer's public API. It proves the layer is a platform.
+
+**Pitch:** "Copernicus gives you images; we give agents and analysts verified security events, with evidence."
+
+**Demo:**
+- A backtest on the 2025 European airport drone and balloon closures.
+- A live ADS-B feed from the adsb.lol / airplanes.live public APIs (no own receiver).
+- An alert firing in the alerts app.
+
+**Judging:** a third of the score is team fit; business value and the pitch also count. Show a concrete user, real metrics and honest limits.
+
+## 3. Current state (update after every task)
+- **28 Nov, 00:10:**
+  - Contract fully approved (schema, REST, webhooks, MCP). Plan and task board approved.
+  - No RTL-SDR: the live feed comes from public APIs.
+  - T00 data-source spike running; T01 and T03 specs being written. No code yet.
+  - Waiting on the user: CDSE OAuth client credentials in `.env` (needed for T10).
+
+## 4. Contract (frozen once approved; changes need the user's OK)
+
+### 4.1 Decided
+- **Stack:** Python, FastAPI, the official MCP SDK, h3-py, Polars. Events are stored as Parquet and processed in Polars; there is no database server. A single layer process owns all writes.
+- **Geography:** Europe first.
+- **MVP detectors:**
+  - `airport_disruption`: holding patterns, diversions and go-arounds at an airport against its baseline. Backtest on the 2025 drone and balloon closures (Copenhagen, Munich, Brussels/Liège, Vilnius).
+  - `watchlist_flight`: sanctioned or re-registered Russia-linked aircraft in EU airspace (OpenSanctions aircraft entities).
+- **Future steps (not in the MVP):** `gnss_interference` (NIC/NACp per H3 cell, Baltic/Kaliningrad); `transponder_gap`.
+- **Alerts app:** a separate service that uses only the layer's public REST API and webhooks, never its storage.
+
+### 4.2 Event schema v0 (approved 27 Nov)
+```jsonc
+{
+  "id": "evt_01JD…",                       // ULID, sortable by time
+  "type": "airport_disruption | watchlist_flight", // reserved for later: gnss_interference, transponder_gap
+  "domain": "air",
+  "time": {"start": "…Z", "end": "…Z", "detected_at": "…Z"},
+  "location": {"h3": "872a1072bffffff", "point": [lon, lat], "geometry": null},
+  "subject": {"kind": "aircraft | area | airfield",
+              "icao24": "…", "registration": "…", "callsign": "…",
+              "type_code": "…", "operator": "…", "airfield": "EKCH"},
+  "score": 0.87,                            // 0–1, how unusual or severe
+  "confidence": 0.6,                        // 0–1, how sure we are it's real
+  "baseline": {"metric": "holds_per_hour", "observed": 14, "expected": 1.2,
+               "ratio": 11.7, "window_days": 90},
+  "summary": "14 aircraft holding at EKCH, 11.7× the 90-day norm",
+  "evidence": [{"id": "ev1", "kind": "track | image_chip | watchlist_hit | gnss_quality | coverage",
+                "uri": "…", "sha256": "…", "source": "adsb.lol", "captured_at": "…"}],
+  "provenance": {"detector": "airport_disruption@0.1", "run_id": "…",
+                 "sources": [{"name": "adsb.lol", "license": "ODbL", "retrieved_at": "…"}]},
+  "related": ["evt_…"]
+}
+```
+- Store the H3 cell at resolution 7 and compute parent cells for aggregation.
+- `score` and `confidence` stay separate: an event can be very unusual and still have weak evidence.
+- All times are UTC in ISO 8601.
+
+### 4.3 REST API, webhooks, MCP tools (approved 28 Nov)
+
+**Shared filter** `EventFilter` (all optional, AND-combined): `type[]`, `airfield[]` (ICAO), `icao24[]`, `h3[]` (any resolution ≤7; matched via parent cell), `bbox` (`minLon,minLat,maxLon,maxLat`), `since`, `until`, `min_score`, `min_confidence`.
+
+**REST** (FastAPI, prefix `/v1`, JSON, auth `X-API-Key` from env; OpenAPI at `/docs`):
+| Method | Path | Returns |
+|---|---|---|
+| GET | `/v1/events?<EventFilter>&limit=50&cursor=` | `{items: Event[], next_cursor}`, newest first (ULID order) |
+| GET | `/v1/events/{id}` | `Event` (404 if unknown) |
+| GET | `/v1/events/{id}/evidence/{ev_id}` | evidence file (GeoJSON track, PNG chip, JSON hit) with `X-Sha256` header |
+| GET | `/v1/baselines?airfield=EKCH&metric=holds_per_hour&since&until` | `{metric, window_days, series:[{t, observed, expected, ratio}]}` (hourly) |
+| GET | `/v1/airfields` | monitored airfields `[{icao, name, point, h3}]` |
+| POST | `/v1/subscriptions` | body `{url, filter: EventFilter, secret}` → `{id, created_at}` |
+| GET | `/v1/subscriptions` · DELETE `/v1/subscriptions/{id}` | list · 204 |
+| GET | `/v1/health` | `{status, last_ingest_at, events_total}` |
+
+**Webhook delivery:** `POST <url>` with body `{subscription_id, delivery_id, event: Event}`, header `X-Signature: sha256=<HMAC(secret, body)>`. 3 retries with backoff; at-least-once (receivers dedupe on `event.id`).
+
+**MCP tools** (official SDK, streamable HTTP mounted at `/mcp` in the same process; read-only):
+| Tool | Args | Returns |
+|---|---|---|
+| `query_events` | `EventFilter` + `limit` (≤100) | compact list: `id, type, time.start, subject, score, confidence, summary` |
+| `get_event` | `id` | full `Event` |
+| `explain_event` | `id` | plain-text: what fired, baseline comparison, each evidence item, limits/caveats |
+| `compare_to_baseline` | `airfield`, `metric`, `since`, `until` | same as `/v1/baselines` |
+| `get_evidence` | `event_id`, `evidence_id` | evidence metadata + inline content (GeoJSON/JSON text, PNG as image) |
+
+## 5. Plan and task board
+Approved 28 Nov.
+
+**Demo path (never cut):** T01 → T02 → T04 → T05 → T06 (backtest) · T03 → T07 (live feed from public APIs) · T09 → T11 → T13 → T14 (alert fires).
+**Cut order when behind (first cut first):** T14 Slack/email channel (keep UI feed) → T10 Sentinel-1 (keep S2) → MCP tools beyond `query_events`/`explain_event` → T07 live detection on the in-room feed (show the feed on a map only).
+
+| ID | Task | Depends on | Spec | Status | Notes |
+|---|---|---|---|---|---|
+| T00 | Data-source spike: adsb.lol history for 2025 closure dates, live APIs, OpenSanctions aircraft, CDSE access | – | – | in progress | research note `docs/research/data-sources.md` |
+| T01 | Skeleton: `pyproject` (uv), package layout, Pydantic `Event` model per §4.2, ULID, Parquet event store (append/query with Polars), config | – | T01 | spec | |
+| T02 | Historical ADS-B ingest → normalized state-vector Parquet (icao24, t, lat, lon, alt, gs, track, callsign, squawk, nic, nacp) for airport radius + dates | T00, T01 | T02 | todo | |
+| T03 | Live ADS-B ingest from public APIs (adsb.lol, airplanes.live) by point/radius → same schema | T01 | T03 | spec | |
+| T04 | Track segmentation + manoeuvre features: holding, go-around, diversion per airfield | T02 | T04 | todo | |
+| T05 | `airport_disruption` detector: hourly metrics, hour-of-week baseline, score/confidence, event emission | T04 | T05 | todo | |
+| T06 | Backtest: CPH, MUC, BRU/LGG, VNO closures → events + metrics (hit rate, detection lag vs official closure time, false alarms/day) | T05 | T06 | todo | pitch numbers |
+| T07 | Live runner: rolling-window detection on live feed → store → webhook dispatch | T03, T05, T09 | T07 | todo | |
+| T08 | OpenSanctions aircraft → watchlist table + `watchlist_flight` detector | T02 | T08 | todo | |
+| T09 | Evidence store: track GeoJSON + sha256, served files | T01 | T09 | todo | |
+| T10 | Copernicus chips: Sentinel-2 (and S1) airfield chip at event time via CDSE → evidence | T09 | T10 | todo | needs CDSE creds |
+| T11 | REST API + webhooks (subscriptions, HMAC, retries) | T01, T09 | T11 | todo | |
+| T12 | MCP server (5 tools) on the shared query module | T11 | T12 | todo | |
+| T13 | Alerts app backend: own subscriptions (target, rule, channel), webhook receiver, matching, alert feed | T11 | T13 | todo | REST + webhooks only |
+| T14 | Alerts app UI: subscriptions, alert feed, evidence view with track map; Slack channel | T13 | T14 | todo | |
+| T15 | Demo script, pitch metrics, limits slide inputs | T06, T14 | – | todo | |
+
+## 6. Repo map
+- [CLAUDE.md](CLAUDE.md): project context, Contract, current state, task board.
+- [ORCHESTRATOR.md](ORCHESTRATOR.md): how the main agent runs subagents.
+- [docs/ideas/](docs/ideas/README.md): brainstorm and parked ideas.
+- `specs/`: one markdown spec per task (`T<NN>-<slug>.md`).
