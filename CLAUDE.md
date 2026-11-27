@@ -27,7 +27,7 @@ On top of it, build a **watchlist-alerts app** that uses only the layer's public
 - **28 Nov, 00:10:**
   - Contract fully approved (schema, REST, webhooks, MCP). Plan and task board approved.
   - No RTL-SDR: the live feed comes from public APIs.
-  - T00, T01 done (package `seclayer`, Event model, EventStore, airfields; 67 tests). T03, T09 implementing; T02, T04, T08, T10, T11 specs being written.
+  - T00, T01, T09 done (package `seclayer`, Event model, EventStore, airfields, evidence store; 110 tests). T03 implementing; T02, T04, T08, T10, T11 specs being written.
   - CDSE credentials verified (token + catalog search OK, 28 Nov 00:10).
 
 ## 4. Contract (frozen once approved; changes need the user's OK)
@@ -112,7 +112,7 @@ Approved 28 Nov.
 | T06 | Backtest: CPH, MUC, BRU/LGG, VNO closures → events + metrics (hit rate, detection lag vs official closure time, false alarms/day) | T05 | T06 | todo | pitch numbers |
 | T07 | Live runner: rolling-window detection on live feed → store → webhook dispatch | T03, T05, T09 | T07 | todo | |
 | T08 | OpenSanctions aircraft → watchlist table + `watchlist_flight` detector | T02 | T08 | spec | |
-| T09 | Evidence store: track GeoJSON + sha256, served files | T01 | T09 | implementing | impl. waits for T01 |
+| T09 | Evidence store: track GeoJSON + sha256, served files | T01 | T09 | done | 19 tests; golden sha256 reproduced |
 | T10 | Copernicus chips: Sentinel-2 (and S1) airfield chip at event time via CDSE → evidence | T09 | T10 | spec | needs CDSE creds |
 | T11 | REST API + webhooks (subscriptions, HMAC, retries) | T01, T09 | T11 | spec | |
 | T12 | MCP server (5 tools) on the shared query module | T11 | T12 | todo | |
