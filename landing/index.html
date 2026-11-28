@@ -199,7 +199,7 @@ footer .wrap{display:flex;gap:20px;flex-wrap:wrap;justify-content:space-between;
 
 <script>
 {
-const AP=[{id:'LPPT',name:'Lisbon',lat:38.7813,lon:-9.1359,hold:30,holdNote:'Live traffic shows 4.2× the normal holding at LPPT'},{id:'LPFR',name:'Faro',lat:37.0144,lon:-7.9659,hold:0,holdNote:'No unusual holding at LPFR'}];
+const AP=[{id:'LPPT',name:'Lisbon',lat:38.7813,lon:-9.1359,rwy:30,hold:30,holdNote:'Live traffic shows 4.2× the normal holding at LPPT'},{id:'LPFR',name:'Faro',lat:37.0144,lon:-7.9659,rwy:100,hold:0,holdNote:'No unusual holding at LPFR'}];
 const HOSP=[{n:'Lisbon University Hospital',lat:38.749,lon:-9.160,caps:['stemi','stroke','trauma'],at:[39.10,-9.10],heli:80},{n:'Lisbon West Heart Centre',lat:38.712,lon:-9.255,caps:['stemi'],at:[38.60,-8.60]},{n:'Setúbal General Hospital',lat:38.530,lon:-8.880,caps:[],note:'cath lab open 08–20 only',at:[38.14,-8.56]},{n:'Tavira District Hospital',lat:37.20,lon:-7.66,caps:['stemi'],at:[37.25,-7.66]},{n:'Algarve Heart Centre',lat:37.14,lon:-8.60,caps:['stemi'],at:[37.55,-8.45],heli:80}];
 const HEMS=HOSP.filter(h=>h.heli).map(h=>({n:h.n,lat:h.lat,lon:h.lon,d:h.at||[h.lat,h.lon],r:h.heli}));
 const TRACK=[[38.0,-11.15],[37.7,-10.35],[37.5,-9.7]],PLAN=[[37.5,-9.7],[37.3,-8.6],[37.05,-7.4]];
@@ -210,10 +210,19 @@ const km=(a,b)=>{const dy=(a[0]-b[0])*111.2,dx=(a[1]-b[1])*111.2*Math.cos((a[0]+
 const lerp=(p,q,f)=>[p[0]+(q[0]-p[0])*f,p[1]+(q[1]-p[1])*f];
 const along=(pts,f)=>{const L=[];let T=0;for(let i=1;i<pts.length;i++){L.push(km(pts[i-1],pts[i]));T+=L[i-1]}let d=f*T;for(let i=1;i<pts.length;i++){if(d<=L[i-1])return lerp(pts[i-1],pts[i],d/L[i-1]);d-=L[i-1]}return pts[pts.length-1]};
 const plane=()=>along(TRACK,st.t);
+const move=(p,brg,d)=>{const r=brg*Math.PI/180;return [p[0]+d*Math.cos(r)/111.2,p[1]+d*Math.sin(r)/(111.2*Math.cos(p[0]*Math.PI/180))]};
+const bearing=(p,q)=>{const dy=(q[0]-p[0])*111.2,dx=(q[1]-p[1])*111.2*Math.cos(p[0]*Math.PI/180);return (Math.atan2(dx,dy)*180/Math.PI+360)%360};
+function routeTo(a){
+  const P=plane(),hd=bearing(P,PLAN[1]),thr=[a.lat,a.lon],faf=move(thr,a.rwy+180,15);
+  const c1=move(P,hd,Math.min(45,km(P,faf)*.35)),c2=move(faf,a.rwy+180,Math.min(35,km(P,faf)*.3)),pts=[];
+  for(let i=0;i<=40;i++){const t=i/40,u=1-t;pts.push([0,1].map(k=>u*u*u*P[k]+3*u*u*t*c1[k]+3*u*t*t*c2[k]+t*t*t*faf[k]))}
+  pts.push(thr);return pts;
+}
+const plen=pts=>pts.slice(1).reduce((s,q,i)=>s+km(pts[i],q),0);
 function evaluate(){
   const P=plane();
   return AP.map(a=>{
-    const dist=km(P,[a.lat,a.lon]);
+    const dist=plen(routeTo(a));
     const flight=Math.round(dist/10.8+8);
     const hold=st.status?a.hold:0;
     let pool=HOSP.filter(h=>!st.caps||h.caps.includes(st.cond));
@@ -272,7 +281,7 @@ function draw(){
   o+=`<polyline points="${PLAN.map(pt).join(' ')}" fill="none" stroke="#c9d6df" stroke-opacity=".45" stroke-width="2" stroke-dasharray="3 6"/>`;
   o+=`<polyline points="${TRACK.map(pt).join(' ')}" fill="none" stroke="#c9d6df" stroke-width="2.4"/>`;
   if(st.hems){const full=[...TRACK,...PLAN.slice(1)];for(const b of HEMS){let prev=null;for(let i=0;i<=400;i++){const q=along(full,i/400),inR=km(q,b.d)<=b.r;if(prev===false&&inR){o+=`<g transform="translate(${X(q[1])},${Y(q[0])})"><path d="M-7,-7L7,7M7,-7L-7,7" stroke="#fff" stroke-width="2.6"/></g>`;break}prev=inR}}}
-  if(win){const a=win.a,h=win.best.h,hp=h.at||[h.lat,h.lon];o+=`<path d="M${pt(P)} L${X(a.lon)},${Y(a.lat)}" stroke="#ff5cb4" stroke-width="3.2" fill="none"/><path d="M${X(a.lon)},${Y(a.lat)} L${X(hp[1])},${Y(hp[0])}" stroke="#ff5cb4" stroke-width="2" stroke-dasharray="2 4" fill="none"/>`}
+  if(win){const a=win.a,h=win.best.h,hp=h.at||[h.lat,h.lon];o+=`<polyline points="${routeTo(a).map(pt).join(' ')}" stroke="#ff5cb4" stroke-width="3.2" fill="none" stroke-linejoin="round"/><path d="M${X(a.lon)},${Y(a.lat)} L${X(hp[1])},${Y(hp[0])}" stroke="#ff5cb4" stroke-width="2" stroke-dasharray="2 4" fill="none"/>`}
   for(const h of HOSP){const good=h.caps.includes(st.cond),hx=X(h.lon),hy=Y(h.lat),k=narrow?.7:1,x=h.at?X(h.at[1]):hx,y=h.at?Y(h.at[0]):hy;o+=`<g transform="translate(${x},${y}) scale(${k})" opacity="${good||!st.caps?1:.45}"><rect x="-12" y="-12" width="24" height="24" rx="5" fill="${good?'#e4edf3':'#4b5f6e'}" stroke="#0b1620" stroke-width="2"/><path d="M0,-7.5V7.5M-7.5,0H7.5" stroke="${good?'#c0187a':'#1c2b33'}" stroke-width="3.8"/>${h.heli&&st.hems?'<g transform="translate(13,-13)"><circle r="8.5" fill="#5aa2e6" stroke="#0b1620" stroke-width="2"/><text y="4" text-anchor="middle" fill="#0b1620" font-size="11" font-weight="700">H</text></g>':''}</g>`}
   for(const r of R){const a=r.a,x=X(a.lon),y=Y(a.lat),best=win&&r===win;o+=`<circle cx="${x}" cy="${y}" r="9" fill="#0b1620" stroke="${best?'#ff5cb4':'#e4edf3'}" stroke-width="2.4"/><rect x="${x-6}" y="${y-1.5}" width="12" height="3" fill="${best?'#ff5cb4':'#e4edf3'}" transform="rotate(-35 ${x} ${y})"/><text x="${x+14}" y="${y+5}" fill="#e4edf3" font-size="14" font-weight="600" paint-order="stroke" stroke="#0f2a3f" stroke-width="4">${a.id}${narrow?'':' '+a.name}</text>`}
   const hd=Math.atan2(X(PLAN[1][1])-X(P[1]),-(Y(PLAN[1][0])-Y(P[0])))*180/Math.PI;
