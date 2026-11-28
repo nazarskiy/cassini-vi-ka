@@ -24,6 +24,12 @@ On top of it, build a **watchlist-alerts app** that uses only the layer's public
 **Judging:** a third of the score is team fit; business value and the pitch also count. Show a concrete user, real metrics and honest limits.
 
 ## 3. Current state (update after every task)
+- **28 Nov, 13:15** (A2A, T16):
+  - The layer is now an A2A agent (§4.4): public Agent Card, `/a2a` with X-API-Key, skills `query_events`, `explain_event`, `watch` (push + streaming).
+  - Orchestrator e2e on this Mac (`live_runner --demo-replay XX-SYN01 --demo-replay-every-s 20` + alerts app + `scripts/demo_a2a_customer.py`): push mode got 2 distinct synthetic events, 0 duplicates, then cancelled; stream mode 1 event, then cancelled. Raw-curl `explain` over A2A returned the event explanation. The alerts app still got the signed webhooks (4 alerts), with no errors in the layer log. Runbook: last section of `docs/demo/RUNBOOK.md`.
+  - Suite without `tests/devconsole*`: 569 passed, 5 skipped (2 new skips: matplotlib not installed in this env).
+  - Limits: watches are in memory (lost on restart); push URLs not SSRF-screened; only events emitted in the layer process reach watches; data-part numbers come back as floats; text queries by registration/callsign not supported (icao24 only).
+  - Someone else's uncommitted T17 dev console (`specs/T17-dev-console.md`, `src/devconsole/`, `tests/devconsole*`, a `pyproject.toml` packages line) is in the working tree; not part of T16 commits.
 - **28 Nov, 12:15** (third machine, macOS, fresh clone):
   - History re-fetched into `data/` here (`--events all`: 199 slots fetched, 164 of 363 missing in the archive), plus whole control days 9, 16, 23, 30 Oct and 6 Nov (240/240 slots). Watchlist rebuilt (342 entities, 343 rows, 201 with icao24).
   - **Final backtest** (`data/backtest/final`, control window 9 Oct–7 Nov): 2 hits / 3 evaluated (EKCH +30 min, EBBR 0 min, median +15; miss EYVI 30 Oct); 6 excluded (EDDM ×2 and EYVI 25 Oct no data; ENGM, EYVI 4 Oct, EBLG insufficient coverage). False alarms: strict single window 0 / 1 adequate airfield-day; per-day windows (`data/backtest/perday-*`) 1 / 4 (EKCH 30 Oct 04–05 UTC) = 0.25 per adequate airfield-day. Only EKCH reaches the adequacy bar on control days.
@@ -146,8 +152,8 @@ Approved 28 Nov.
 | T15 | Demo script, pitch metrics, limits slide inputs | T06, T14 | – | done | T15a: verified runbook + `scripts/demo_*.py`. T15b: `docs/pitch/PITCH.md` with final backtest numbers, limits, Q&A; RUNBOOK backtest section. T15c: `scripts/pitch_chart.py` + charts. Orchestrator fix: test count in PITCH.md. |
 | T16p | A2A text/data request parser (pure) | – | [T16](specs/T16-a2a.md) | done | 20 tests; strict data-part validation (see spec Deviations) |
 | T16a | A2A server: Agent Card, `/a2a`, skills `query_events` + `explain_event`, data and text requests | T11, T12 | [T16](specs/T16-a2a.md) | done | §4.4. 541 tests; golden MCP test passes on old and refactored server. Card: watch, streaming, push off until T16b. Data-part numbers come back as floats (protobuf). |
-| T16b | A2A `watch` skill: streaming + push notifications, fed by new events | T16a, T07 | [T16](specs/T16-a2a.md) | approved | |
-| T16c | Scripted A2A customer agent + runbook section | T16a, T16b | [T16](specs/T16-a2a.md) | approved | demo: card → query → watch → push on `--demo-replay XX-SYN01` |
+| T16b | A2A `watch` skill: streaming + push notifications, fed by new events | T16a, T07 | [T16](specs/T16-a2a.md) | done | Dispatcher listener (a raising listener can't block webhooks); push retries 0/1/4/16 s, pending cap 1000; TTL + watch cap. |
+| T16c | Scripted A2A customer agent + runbook section | T16a, T16b | [T16](specs/T16-a2a.md) | done | `scripts/demo_a2a_customer.py` (push / stream). Orchestrator e2e verified, see §3. |
 
 ## 6. Repo map
 - [CLAUDE.md](CLAUDE.md): project context, Contract, current state, task board.

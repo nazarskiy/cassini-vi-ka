@@ -1,6 +1,6 @@
 # Demo runbook (verified 28 Nov 2026 on the dev machine)
 
-Everything below was actually run; outputs are real (trimmed). Backtest (T06): see the Backtest section at the end.
+Everything below was actually run; outputs are real (trimmed). Backtest (T06): see the Backtest section at the end. A2A customer agent (T16): see the last section.
 Three terminals: **T1** layer + live runner + MCP (port 8210), **T2** alerts app (port 8211), **T3** presenter commands.
 Ports 8210/8211 were free; the code defaults are 8000 (layer) and 8100 (alerts).
 
@@ -128,3 +128,62 @@ Pitch charts (need `uv sync --group pitch`); outputs go to `docs/pitch/assets/`:
 .venv/bin/python scripts/pitch_chart.py ebbr-2025-11-04 --pad-hours 1
 ```
 Results and caveats: `docs/pitch/PITCH.md` section 6.
+
+## A2A customer agent (T16)
+A separate customer process (`scripts/demo_a2a_customer.py`) talks to the layer only through A2A: public Agent Card, then `POST /a2a` with the a2a-sdk client. Ports: layer 8210, alerts 8211, customer push receiver 8320. Verified 28 Nov 2026 on this laptop (offline, localhost only).
+
+**Prerequisites.** `uv sync` (the project dependency already provides `a2a-sdk`). A customer machine other than this laptop needs `pip install 'a2a-sdk[http-server]==1.3.1'` (or `uv run --with 'a2a-sdk[http-server]==1.3.1' scripts/demo_a2a_customer.py ...`); the script imports only `a2a`, `httpx`, `google.protobuf` and the stdlib.
+
+**Only events emitted inside the layer process reach watches**, so the demo uses `live_runner --demo-replay`. The separate-process `watchlist_flight replay` and backtest CLIs write to the store but never reach the dispatcher, so they never reach A2A watches. Repeat the replay so the watch catches one (the first event may fire before the customer connects).
+
+T1, layer (replay after 20 s, then every 45 s):
+```bash
+SECLAYER_DATA_DIR=$S/layer SECLAYER_API_KEY=demo-key \
+  .venv/bin/python -m seclayer.live_runner --airfield LKPR --port 8210 \
+  --demo-replay XX-SYN01 --demo-replay-delay-s 20 --demo-replay-every-s 45
+```
+Card check (public, no key; header `X-API-Key` is needed for `/a2a`):
+```bash
+curl -s 127.0.0.1:8210/.well-known/agent-card.json | python -m json.tool | head -40
+```
+T3, customer (push mode, default):
+```bash
+SECLAYER_API_KEY=demo-key .venv/bin/python scripts/demo_a2a_customer.py --layer http://127.0.0.1:8210
+```
+Options: `--mode stream` (SSE instead of push), `--icao24 HEX6` (default `00ffee`, the synthetic XX-SYN01), `--receiver-port 8320`, `--duration-s 300`, `--max-events N`, `--no-queries`. Ctrl-C cancels the watch and prints the final state. Exit codes: 0 clean, 1 card/connect/auth failure or watch unavailable, 2 usage.
+Observed (trimmed; `--max-events 2`, fresh data dir, so the queries are empty):
+```
+== 1. Agent Card
+Security Event Layer 0.1.0 @ http://127.0.0.1:8210/a2a  streaming=True push=True  auth=apiKey(header X-API-Key)
+  skill query_events - events at EKCH last 24h
+  skill explain_event - explain evt_01M8GTAMB0KNQHJ4Q3W2Z5X7YC
+  skill watch - watch icao24 4b1814
+== 2. query_events (data part)
+   -> count=0 | no events match the filter
+== 3. query_events (text: "events at EKCH last 24h")
+   -> count=0 | no events match the filter
+== 4. guardrail ("registration XX-SYN01")
+   -> TASK_STATE_INPUT_REQUIRED: I could not understand 'registration' (unknown word; ...) / Examples:
+== 5. watch icao24 00ffee (push)
+watch task b30b033a-... open (push -> http://127.0.0.1:8320/a2a-push); waiting for events (Ctrl-C to stop) ...
+[13:05:36] EVENT evt_01M8H0QV37X8D77SZ63FX8THM9 watchlist_flight icao24=00ffee score=0.70 conf=0.90 via=push
+    SYNTHETIC: XX-SYN01 (ZZZZ; synthetic demo operator) fictitious aircraft, not a real sighting: 20 positions over 4 min, ...
+[13:05:44] EVENT evt_01M8H0R30112A2X8NX6M54FGHS watchlist_flight icao24=00ffee score=0.70 conf=0.90 via=push
+== 6. cancel
+   -> TASK_STATE_CANCELED
+done: 2 distinct event(s), 0 duplicate delivery(ies)
+```
+Stream variant: add `--mode stream`; same event lines end with `via=stream` (observed: 1 event, `TASK_STATE_CANCELED`).
+
+**Raw `curl` fallback** if the SDK client misbehaves on stage (always send `X-API-Key` and `A2A-Version: 1.0`):
+```bash
+H='-H X-API-Key:demo-key -H A2A-Version:1.0 -H Content-Type:application/json'
+# query
+curl -s $H 127.0.0.1:8210/a2a -d '{"jsonrpc":"2.0","id":"1","method":"SendMessage","params":{"message":{"messageId":"m1","role":"ROLE_USER","parts":[{"data":{"skill":"query_events","limit":3}}]}}}'
+# watch over SSE (prints events as they arrive; Ctrl-C to stop)
+curl -sN $H 127.0.0.1:8210/a2a -d '{"jsonrpc":"2.0","id":"w1","method":"SendStreamingMessage","params":{"message":{"messageId":"m2","role":"ROLE_USER","parts":[{"text":"watch icao24 00ffee"}]}}}'
+# poll state / cancel (task id from the first reply)
+curl -s $H 127.0.0.1:8210/a2a -d '{"jsonrpc":"2.0","id":"g1","method":"GetTask","params":{"id":"<task id>"}}'
+curl -s $H 127.0.0.1:8210/a2a -d '{"jsonrpc":"2.0","id":"c1","method":"CancelTask","params":{"id":"<task id>"}}'
+```
+Known limits: tasks, watches and push configs live in memory in the layer process (a restart drops them; watches also end after `SECLAYER_A2A_WATCH_TTL_S`, default 3600 s, and are capped at `SECLAYER_A2A_MAX_WATCHES`, default 100); push URLs are not screened; push delivery is at-least-once (the script dedupes on `event.id`); cancel customer scripts before stopping the layer. Registration and callsign are not watch keys, only `icao24`.
