@@ -1,0 +1,10 @@
+event_id,airfield,start_utc,end_utc,kind,time_confidence,source_url,notes
+ekch-2025-09-22,EKCH,2025-09-22T18:30:00Z,2025-09-22T22:30:00Z,drone,medium,https://www.aljazeera.com/news/2025/9/22/copenhagen-airport-shut-after-sighting-of-unidentified-drones,ops suspended about 20:26 CEST
+engm-2025-09-22,ENGM,2025-09-22T22:00:00Z,2025-09-23T01:20:00Z,drone,medium,https://www.aljazeera.com/news/2025/9/22/copenhagen-airport-shut-after-sighting-of-unidentified-drones,sources differ on the start
+eddm-2025-10-02,EDDM,2025-10-02T20:18:00Z,2025-10-03T03:00:00Z,drone,high,https://www.munich-airport.de/press-drone-sighting-at-munich-airport-35709068,minute-level airport timeline
+eddm-2025-10-03,EDDM,2025-10-03T19:30:00Z,2025-10-04T05:00:00Z,drone,low,https://www.aljazeera.com/news/2025/10/4/munich-airport-resumes-operations-after-more-drone-sightings-halted-flights,end time +/- 2 h
+ebbr-2025-11-04,EBBR,2025-11-04T19:00:00Z,2025-11-04T22:15:00Z,drone,medium,https://www.brusselstimes.com/belgium/1825792/brussels-airport-shut-down-after-drone-sighting,two suspensions
+eblg-2025-11-04,EBLG,2025-11-04T19:00:00Z,2025-11-05T02:00:00Z,drone,low,https://www.brusselstimes.com/belgium/1825792/brussels-airport-shut-down-after-drone-sighting,03:00 CET reopening from one report
+eyvi-2025-10-04,EYVI,2025-10-04T19:16:00Z,2025-10-05T01:50:00Z,balloon,low,https://global.espreso.tv/military-news-vilnius-airport-shuts-down-after-25-balloons-from-belarus-breach-airspace,airport site gives a conflicting end
+eyvi-2025-10-25,EYVI,2025-10-25T18:30:00Z,2025-10-26T00:30:00Z,balloon,medium,https://www.lrt.lt/en/news-in-english/19/2727069/lithuanian-airports-shut-three-times-over-weekend-due-to-smugglers-balloons,about 6 h
+eyvi-2025-10-30,EYVI,2025-10-30T18:00:00Z,2025-10-30T20:45:00Z,balloon,medium,https://www.lrt.lt/en/news-in-english/19/2730510/vilnius-airport-temporarily-closes-again-over-threat-from-smuggler-balloons,restrictions extended to 23:05 UTC
