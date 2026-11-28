@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from seclayer.facilities.model import Facility
 from seclayer.filters import EventFilter
 from seclayer.models import Event, UtcDatetime
 
@@ -151,3 +152,26 @@ class SubscriptionOut(BaseModel):  # never contains the secret
     url: str
     filter: EventFilter
     created_at: UtcDatetime
+
+
+class FacilityItem(Facility):
+    distance_km: float | None = None
+
+
+class FacilitiesPage(BaseModel):
+    items: list[FacilityItem]
+    next_cursor: str | None
+
+
+class EventContext(BaseModel):
+    event_id: str
+    point: tuple[float, float]
+    radius_km: float
+    responders: dict[str, list[FacilityItem]]
+
+
+class FacilityCoverage(BaseModel):
+    retrieved_at: str | None
+    regions: list
+    counts: dict[str, dict[str, int]]
+    total: int

@@ -48,6 +48,12 @@ def build_agent_card(settings: Settings, *, watch_enabled: bool = False) -> Agen
         skills.append(_skill("watch", "Watch",
                              "Keep a task open and receive every new matching event as an artifact, by streaming or push notification.",
                              ["watch icao24 4b1814", '{"skill":"watch","filter":{"icao24":["00ffee"]}}']))
+    skills.append(_skill("find_facilities", "Find nearby responders",
+                         "Hospitals, police stations and fire stations near an airfield, port, point or event (OpenStreetMap). "
+                         "Without a kind it returns the nearest 3 of each kind.",
+                         ["hospitals near LKPR", "police near FIHEL", "responders for evt_01M8GTAMB0KNQHJ4Q3W2Z5X7YC",
+                          '{"skill":"find_facilities","airfield":"LKPR","kind":"hospital","limit":5}'],
+                         tags=["facilities", "responders", "air", "maritime"]))
     skills.append(_skill("status", "Live status",
                          "Live snapshot of monitored airfields and ports: feed health, current counts, baseline ratio, "
                          "watchlisted vessels, events in the last 24 h.",

@@ -17,7 +17,18 @@ from fastapi import FastAPI
 from seclayer.a2a_agent.parser import EXAMPLES, NeedInput, parse_message
 from seclayer.a2a_agent.watches import WatchLimitReached, WatchRegistry
 from seclayer.api.status import get_status_cached, status_text
-from seclayer.api.shared_views import compact_event_row, explain_event_text
+from seclayer.api.shared_views import (
+    compact_event_row,
+    compact_facility_row,
+    dataset_loaded,
+    event_context,
+    explain_event_text,
+    facility_row,
+    get_facility_store,
+    resolve_locator,
+    responders_lines,
+)
+from seclayer.facilities.model import FacilityQuery
 from seclayer.models import utcnow
 
 logger = logging.getLogger(__name__)
@@ -65,14 +76,23 @@ class SeclayerExecutor(AgentExecutor):
                 await updater.add_artifact([new_text_part(summary), new_data_part(payload)], name="events")
                 await self._safe_terminal(updater.complete)
             elif req.skill == "explain_event":
-                event = await asyncio.to_thread(store.get, req.event_id)
+                def explain_work():
+                    ev = store.get(req.event_id)
+                    if ev is None:
+                        return None, None
+                    fstore = get_facility_store(self._app.state)
+                    return ev, (event_context(fstore, ev) if dataset_loaded(fstore) else None)
+
+                event, ctx = await asyncio.to_thread(explain_work)
                 if event is None:
                     await self._safe_terminal(updater.failed, updater.new_agent_message(
                         [new_text_part(f"event_not_found: no event with id {req.event_id}")]))
                     return
-                await updater.add_artifact([new_text_part(explain_event_text(event)),
+                await updater.add_artifact([new_text_part(explain_event_text(event, ctx)),
                                             new_data_part({"event": event.model_dump(mode="json")})], name="explanation")
                 await self._safe_terminal(updater.complete)
+            elif req.skill == "find_facilities":
+                await self._find_facilities(updater, req)
             elif req.skill == "status":
                 # Data-part numbers come back as floats (protobuf Struct), e.g. aircraft_now 31.0.
                 status = await asyncio.to_thread(get_status_cached, self._app.state)
@@ -87,6 +107,52 @@ class SeclayerExecutor(AgentExecutor):
         except Exception:  # CancelledError is a BaseException and propagates
             logger.exception("a2a execute failed")
             await self._safe_terminal(updater.failed, updater.new_agent_message([new_text_part("internal_error")]))
+
+    async def _find_facilities(self, updater: TaskUpdater, req) -> None:
+        state = self._app.state
+
+        def work():
+            centre = resolve_locator(state, near=req.near, airfield=req.airfield, port=req.port, event_id=req.event_id)
+            store = get_facility_store(state)
+            if req.kinds is None and not req.speciality and req.emergency is None:
+                if req.event_id is not None:
+                    ctx = event_context(store, state.event_store.get(req.event_id), req.radius_km)
+                    return centre, {"center": list(centre), "radius_km": req.radius_km, "event_id": req.event_id,
+                                    "responders": ctx["responders"]}, None
+                hits = store.nearest(centre, req.radius_km, per_kind=3)
+                return centre, {"center": list(centre), "radius_km": req.radius_km, "event_id": None,
+                                "responders": {k: [facility_row(h) for h in v] for k, v in hits.items()}}, None
+            kinds = list(req.kinds) if req.kinds else ["hospital", "police", "fire_station"]
+            hits, nxt = store.query(FacilityQuery(kinds=kinds, near=centre, radius_km=req.radius_km,
+                                                  specialities=list(req.speciality) if req.speciality else None,
+                                                  emergency=req.emergency, limit=req.limit))
+            rows = [compact_facility_row(h) for h in hits]
+            return centre, {"center": list(centre), "radius_km": req.radius_km, "count": len(rows),
+                            "truncated": nxt is not None, "facilities": rows}, True
+
+        try:
+            centre, data, kind_mode = await asyncio.to_thread(work)
+        except ValueError as exc:
+            await self._safe_terminal(updater.failed, updater.new_agent_message([new_text_part(str(exc))]))
+            return
+        r = f"{req.radius_km:g}"
+        if kind_mode is None:
+            text = "\n".join(responders_lines({"radius_km": req.radius_km, "responders": data["responders"]}))
+        elif not data["facilities"]:
+            text = f"no facilities within {r} km"
+        else:
+            label = (req.airfield or req.port or req.event_id) or f"{centre[0]:g},{centre[1]:g}"
+            lines = []
+            for f in data["facilities"]:
+                extra = ""
+                if f["emergency"]:
+                    extra += "; emergency"
+                if f["specialities"]:
+                    extra += "; " + ", ".join(f["specialities"])
+                lines.append(f"- {f['name']} ({f['kind']}, {f['subtype']}) {f['distance_km']:.1f} km{extra}")
+            text = f"{data['count']} facilities within {r} km of {label}, nearest first:\n" + "\n".join(lines)
+        await updater.add_artifact([new_text_part(text), new_data_part(data)], name="facilities")
+        await self._safe_terminal(updater.complete)
 
     async def _watch(self, context: RequestContext, updater: TaskUpdater, req) -> None:
         registry = self._registry

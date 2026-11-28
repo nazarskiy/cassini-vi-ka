@@ -17,7 +17,18 @@ from mcp.types import CallToolResult, ImageContent, TextContent
 from seclayer.api.asgi_auth import AuthenticatedASGI as _AuthenticatedASGI
 from seclayer.api.routes import _baseline_series
 from seclayer.api.status import get_status_cached
-from seclayer.api.shared_views import compact_event_row, explain_event_text
+from seclayer.api.shared_views import (
+    DEFAULT_RADIUS_KM,
+    RESPONDER_KINDS,
+    compact_event_row,
+    compact_facility_row,
+    dataset_loaded,
+    event_context,
+    explain_event_text,
+    get_facility_store,
+    resolve_locator,
+)
+from seclayer.facilities.model import FacilityQuery
 from seclayer.evidence.store import EvidenceIntegrityError, EvidenceNotFound, InvalidEvidenceUri, find_evidence
 from seclayer.filters import EventFilter
 
@@ -28,6 +39,14 @@ _JSON_LIMIT = 100 * 1024
 
 def _tool_error(code: str, message: str | None = None) -> ToolError:
     return ToolError(f"{code}: {message or code.replace('_', ' ')}")
+
+
+def _as_list(value: list[str] | str | None) -> list[str] | None:
+    if value is None:
+        return None
+    items = [value] if isinstance(value, str) else list(value)
+    out = [p.strip().lower() for v in items for p in v.split(",") if p.strip()]
+    return out or None
 
 
 def mount_mcp(app: FastAPI) -> None:
@@ -76,10 +95,18 @@ def mount_mcp(app: FastAPI) -> None:
     @mcp.tool()
     async def explain_event(id: str) -> str:
         """Explain an event and its evidence limits."""
-        event = app.state.event_store.get(id)
-        if event is None:
+        def work():
+            event = app.state.event_store.get(id)
+            if event is None:
+                return None
+            store = get_facility_store(app.state)
+            ctx = event_context(store, event) if dataset_loaded(store) else None
+            return explain_event_text(event, ctx)
+
+        text = await asyncio.to_thread(work)
+        if text is None:
             raise _tool_error("event_not_found", "event not found")
-        return explain_event_text(event)
+        return text
 
     @mcp.tool()
     async def compare_to_baseline(airfield: str, metric: str, since: str | None = None, until: str | None = None) -> dict:
@@ -119,6 +146,56 @@ def mount_mcp(app: FastAPI) -> None:
             else:
                 blocks.append(TextContent(type="text", text=data.decode("utf-8")))
         return blocks
+
+    @mcp.tool()
+    async def find_facilities(
+        kind: list[str] | str | None = None, near: str | list[float] | None = None,
+        airfield: str | None = None, port: str | None = None, event_id: str | None = None,
+        radius_km: float = DEFAULT_RADIUS_KM, speciality: list[str] | str | None = None,
+        emergency: bool | None = None, limit: int = 10,
+    ) -> Annotated[CallToolResult, list[dict]]:
+        """Find hospitals, police stations and fire stations near a point, airfield, port or event. OpenStreetMap data; no capacity or live availability."""
+        if not 1 <= limit <= 50:
+            raise _tool_error("invalid_limit", "limit must be in 1..50")
+        if not (0 < radius_km <= 100):  # also rejects NaN
+            raise _tool_error("invalid_radius", "radius_km must be greater than 0 and at most 100")
+        kinds = _as_list(kind)
+        if kinds and any(k not in RESPONDER_KINDS for k in kinds):
+            raise _tool_error("invalid_kind", "kind must be one of hospital, police, fire_station")
+        specs = _as_list(speciality)
+
+        def work():
+            centre = resolve_locator(app.state, near=near, airfield=airfield, port=port, event_id=event_id)
+            store = get_facility_store(app.state)
+            hits, _ = store.query(FacilityQuery(kinds=kinds, near=centre, radius_km=radius_km, specialities=specs,
+                                                emergency=emergency, limit=limit))
+            return [compact_facility_row(h) for h in hits]
+
+        try:
+            rows = await asyncio.to_thread(work)
+        except ValueError as exc:
+            msg = str(exc)
+            code = msg.split(": ", 1)[0] if ": " in msg else "invalid_parameter"
+            raise _tool_error(code, msg.split(": ", 1)[-1]) from None
+        if not rows:
+            return CallToolResult(content=[TextContent(type="text", text="no facilities match")],
+                                  structuredContent={"result": []})
+        return CallToolResult(content=[TextContent(type="text", text=json.dumps(r, separators=(",", ":"))) for r in rows],
+                              structuredContent={"result": rows})
+
+    @mcp.tool()
+    async def get_event_context(id: str) -> dict:
+        """Nearby hospitals, police stations and fire stations for an event (25 km; OpenStreetMap, no live availability)."""
+        def work():
+            event = app.state.event_store.get(id)
+            if event is None:
+                return None
+            return event_context(get_facility_store(app.state), event, DEFAULT_RADIUS_KM)
+
+        ctx = await asyncio.to_thread(work)
+        if ctx is None:
+            raise _tool_error("event_not_found", "event not found")
+        return ctx
 
     @mcp.tool()
     async def get_status() -> Annotated[CallToolResult, dict]:
