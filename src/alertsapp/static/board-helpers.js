@@ -212,12 +212,146 @@
     return groups;
   }
 
+  // ---- Facilities (T30) ------------------------------------------------------------------
+  var FACILITY_KINDS = ['hospital', 'police', 'fire_station'];
+  var FACILITY_MIN_ZOOM = 9, FACILITY_LIMIT = 500;
+  var FACILITY_ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, ODbL';
+  var KIND_META = {
+    hospital: { label: 'Hospital', plural: 'Hospitals', glyph: 'H', color: '#c0392b' },
+    police: { label: 'Police', plural: 'Police', glyph: 'P', color: '#1f4e9c' },
+    fire_station: { label: 'Fire station', plural: 'Fire stations', glyph: 'F', color: '#d35400' }
+  };
+  function str(v) { return typeof v === 'string' ? v.trim() : ''; }
+  function isObj(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
+  function facilityKindMeta(kind) {
+    if (typeof kind === 'string' && Object.prototype.hasOwnProperty.call(KIND_META, kind)) return KIND_META[kind];
+    var k = typeof kind === 'string' && kind ? kind : '';
+    return { label: k || 'Facility', plural: k || 'Facilities', glyph: '•', color: '#6b7280' };
+  }
+  function facilityClampBounds(b) {
+    if (!isObj(b) || !isNum(b.west) || !isNum(b.south) || !isNum(b.east) || !isNum(b.north)) return null;
+    var maxLon = 6.0, maxLat = 4.0, w = b.west, e = b.east, s = b.south, n = b.north, clamped = false;
+    if (e - w > maxLon) { var cx = (w + e) / 2; w = cx - maxLon / 2; e = cx + maxLon / 2; clamped = true; }
+    if (n - s > maxLat) { var cy = (s + n) / 2; s = cy - maxLat / 2; n = cy + maxLat / 2; clamped = true; }
+    return { west: w, south: s, east: e, north: n, clamped: clamped };
+  }
+  function facilityRequestGate(state, key, seq) {
+    var s = isObj(state) ? state : {};
+    if (!s.on) return 'drop';
+    if (seq !== undefined && seq !== null && seq !== s.latestSeq) return 'drop';
+    return (key === s.lastKey && s.lastOk) ? 'skip' : 'fetch';
+  }
+  function facilityBboxParam(b) {
+    if (!isObj(b) || !isNum(b.west) || !isNum(b.south) || !isNum(b.east) || !isNum(b.north)) return null;
+    var w = Math.max(-180, Math.min(180, b.west)), e = Math.max(-180, Math.min(180, b.east));
+    var s = Math.max(-90, Math.min(90, b.south)), n = Math.max(-90, Math.min(90, b.north));
+    if (w >= e || s >= n) return null;
+    return [w, s, e, n].map(function (v) { return v.toFixed(5); }).join(',');
+  }
+  function facilityZoomOk(zoom) { return isNum(zoom) && zoom >= FACILITY_MIN_ZOOM; }
+  function facilityQuery(bounds, kinds, limit) {
+    var bbox = facilityBboxParam(bounds);
+    if (!bbox || !Array.isArray(kinds)) return null;
+    var ks = [];
+    kinds.forEach(function (k) { if (FACILITY_KINDS.indexOf(k) >= 0 && ks.indexOf(k) < 0) ks.push(k); });
+    if (!ks.length) return null;
+    var lim = isNum(limit) ? Math.max(1, Math.min(FACILITY_LIMIT, Math.floor(limit))) : FACILITY_LIMIT;
+    return '/api/facilities?bbox=' + bbox + ks.map(function (k) { return '&kind=' + k; }).join('') + '&limit=' + lim;
+  }
+  function formatDistance(km) {
+    if (!isNum(km)) return '-';
+    if (km < 1) return (Math.round(km * 100) * 10) + ' m';
+    if (km < 10) return km.toFixed(1) + ' km';
+    return Math.round(km) + ' km';
+  }
+  function specialityLabel(f) {
+    var list = isObj(f) && Array.isArray(f.specialities) ? f.specialities.filter(function (x) { return typeof x === 'string' && x.trim(); }) : [];
+    if (!list.length) return { text: '', inferred: false };
+    var shown = list.slice(0, 4).map(function (x, i) {
+      var t = x.trim().replace(/_/g, ' ');
+      return i === 0 ? t.charAt(0).toUpperCase() + t.slice(1) : t;
+    }).join(', ');
+    if (list.length > 4) shown += ' +' + (list.length - 4);
+    return { text: shown, inferred: f.speciality_source === 'inferred_from_name' };
+  }
+  function formatAddress(a) {
+    if (!isObj(a)) return '';
+    var line1 = [str(a.street), str(a.housenumber)].filter(Boolean).join(' ');
+    var line2 = [str(a.postcode), str(a.city)].filter(Boolean).join(' ');
+    return [line1, line2].filter(Boolean).join(', ');
+  }
+  function telHref(phone) {
+    if (typeof phone !== 'string') return null;
+    var t = phone.trim(), plus = t.charAt(0) === '+', digits = t.replace(/\D/g, '');
+    if (digits.length < 6) return null;
+    return 'tel:' + (plus ? '+' : '') + digits;
+  }
+  function safeUrl(url) {
+    if (typeof url !== 'string') return null;
+    var t = url.trim();
+    return /^https?:\/\//i.test(t) ? t : null;
+  }
+  function hostOf(url) { var m = /^https?:\/\/([^\/?#]+)/i.exec(url || ''); return m ? m[1] : String(url || ''); }
+  function facilityTitle(f) {
+    var meta = facilityKindMeta(isObj(f) ? f.kind : null);
+    return (isObj(f) && (str(f.name) || str(f.name_en))) || 'Unnamed ' + meta.label.toLowerCase();
+  }
+  function facilityPopupModel(f) {
+    f = isObj(f) ? f : {};
+    var meta = facilityKindMeta(f.kind), href = safeUrl(f.website), tel = telHref(f.phone);
+    return {
+      title: facilityTitle(f), kindLabel: meta.label, subtype: str(f.subtype) || null, speciality: specialityLabel(f),
+      emergency: typeof f.emergency === 'boolean' ? f.emergency : null,
+      helipad: f.helipad === true, beds: isNum(f.beds) ? f.beds : null, description: str(f.description) || null,
+      address: formatAddress(f.address),
+      phone: str(f.phone) ? { text: str(f.phone), href: tel } : null,
+      website: href ? { text: hostOf(href), href: href } : null,
+      email: str(f.email) || null, openingHours: str(f.opening_hours) || null, operator: str(f.operator) || null,
+      source: 'OpenStreetMap (ODbL)'
+    };
+  }
+  function validPoint(p) { return Array.isArray(p) && p.length >= 2 && isNum(p[0]) && isNum(p[1]); }
+  function mergeFacilityItems(items) {
+    var seen = {}, out = [];
+    (Array.isArray(items) ? items : []).forEach(function (f) {
+      if (!isObj(f) || !validPoint(f.point)) return;
+      var id = f.id === undefined || f.id === null ? null : String(f.id);
+      if (id !== null) { if (Object.prototype.hasOwnProperty.call(seen, id)) return; seen[id] = true; }
+      out.push(f);
+    });
+    return out;
+  }
+  function countByKind(items) {
+    var c = { hospital: 0, police: 0, fire_station: 0 };
+    (Array.isArray(items) ? items : []).forEach(function (f) { if (isObj(f) && Object.prototype.hasOwnProperty.call(c, f.kind)) c[f.kind]++; });
+    return c;
+  }
+  function sortResponders(list) {
+    var arr = Array.isArray(list) ? list.slice() : [];
+    var d = function (f) { return isObj(f) && isNum(f.distance_km) ? f.distance_km : Infinity; };
+    var em = function (f) { return isObj(f) && f.kind === 'hospital' && f.emergency === true ? 0 : 1; };
+    return arr.map(function (f, i) { return { f: f, i: i }; }).sort(function (a, b) {
+      return (em(a.f) - em(b.f)) || (d(a.f) === d(b.f) ? 0 : d(a.f) < d(b.f) ? -1 : 1) || (a.i - b.i);
+    }).map(function (x) { return x.f; });
+  }
+  function respondersEmpty(ctx) {
+    if (!isObj(ctx) || !isObj(ctx.responders)) return true;
+    return FACILITY_KINDS.every(function (k) { return !Array.isArray(ctx.responders[k]) || !ctx.responders[k].length; });
+  }
+
   var api = {
     AIRFIELD_ID: AIRFIELD_ID, LOCODE: LOCODE, STATE_COLORS: STATE_COLORS, STATE_LABELS: STATE_LABELS,
     fmtNum: fmtNum, fmtAge: fmtAge, siteState: siteState, formatAirfieldLine: formatAirfieldLine,
     formatPortLine: formatPortLine, formatWatchlisted: formatWatchlisted, validateCustomSite: validateCustomSite,
     projectSites: projectSites, nmToPixels: nmToPixels, gridStep: gridStep, describeWatchlistHit: describeWatchlistHit,
-    alertMatchesSite: alertMatchesSite, siteId: siteId, groupAlertsByEvent: groupAlertsByEvent
+    alertMatchesSite: alertMatchesSite, siteId: siteId, groupAlertsByEvent: groupAlertsByEvent,
+    FACILITY_KINDS: FACILITY_KINDS, FACILITY_MIN_ZOOM: FACILITY_MIN_ZOOM, FACILITY_LIMIT: FACILITY_LIMIT,
+    FACILITY_ATTRIBUTION: FACILITY_ATTRIBUTION, facilityKindMeta: facilityKindMeta, facilityClampBounds: facilityClampBounds,
+    facilityRequestGate: facilityRequestGate, facilityBboxParam: facilityBboxParam, facilityZoomOk: facilityZoomOk,
+    facilityQuery: facilityQuery, formatDistance: formatDistance, specialityLabel: specialityLabel,
+    formatAddress: formatAddress, telHref: telHref, safeUrl: safeUrl, facilityTitle: facilityTitle,
+    facilityPopupModel: facilityPopupModel, mergeFacilityItems: mergeFacilityItems, countByKind: countByKind,
+    sortResponders: sortResponders, respondersEmpty: respondersEmpty
   };
   root.BoardHelpers = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

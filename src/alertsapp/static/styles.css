@@ -18,3 +18,11 @@
 .row-rules{font-size:11px;color:#697887;margin:-5px 0 8px}
 .flag-pill{border-color:#c9d6e0;background:#f3f7fb;font-weight:650}
 @media(max-width:900px){.board-map-col{position:static}.board-map,.board-canvas{height:300px;min-height:0}.board-list-col{max-height:none;overflow-y:visible}}
+
+.responders .responder-group{margin:10px 0}.responders h4{margin:0 0 4px;font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}.responder{padding:6px 0;border-top:1px solid var(--line);font-size:13px}.responder-line,.responder-spec{color:var(--muted);font-size:12px;margin-top:2px}.responder .link-button{margin-top:3px}.responders-source{margin-top:10px;font-size:11px}
+.pill.emergency{background:#e3f3e7;color:#216b34;border-color:#b6dcc0}.inferred{font-style:italic;color:var(--muted);font-size:11px}
+.fac-toggle.active{background:var(--navy);color:#fff}.fac-status{font-size:12px;color:var(--muted);margin-left:6px}#boardFacilityStatus .link-button{font-size:12px}
+.fac-marker{width:22px;height:22px;border-radius:50%;border:2px solid #fff;box-shadow:0 1px 4px #0006;color:#fff;font:700 12px/18px sans-serif;text-align:center;box-sizing:border-box}
+.fac-hospital{background:#c0392b}.fac-police{background:#1f4e9c}.fac-fire_station{background:#d35400}
+.fac-marker.fac-emergency{box-shadow:0 0 0 3px #c0392b,0 1px 4px #0006}
+.fac-legend{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}.fac-chip{border:1px solid var(--line);background:#fff;border-radius:14px;padding:2px 9px 2px 3px;font-size:12px;cursor:pointer;opacity:.55}.fac-chip.active{opacity:1}.fac-chip-dot{display:inline-block;width:16px;height:16px;border-radius:50%;color:#fff;font:700 10px/16px sans-serif;text-align:center}.fac-popup .fac-pills{margin:3px 0}

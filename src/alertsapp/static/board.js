@@ -7,6 +7,8 @@
   var st = {
     built: false, visible: false, overview: null, loadedAt: null, staleSince: null, inflight: false, timer: null,
     fitPending: true, selected: null, addKind: 'airfields', pendingRemove: null, pendingTimer: null, rowErrors: new Map(),
+    fac: { on: false, pref: false, layerGroup: null, markers: new Map(), inflight: null, seq: 0, timer: null, lastKey: null, lastOk: false, lastTruncated: false, items: [], kinds: { hospital: true, police: true, fire_station: true }, truncated: false, complete: false },
+    pendingFocus: null,
     L: null, mode: null, map: null, layers: new Map(), canvas: null, hits: [], searchTimer: null, searchSeq: 0, results: []
   };
   var pane = $('#boardPane'), main = $('#main');
@@ -85,12 +87,20 @@
     fit.addEventListener('click', function () { fitAll(); });
     var updated = el('span', 'board-updated', 'Not loaded'); updated.id = 'boardUpdated';
     var feeds = el('span', 'board-feeds'); feeds.id = 'boardFeeds';
-    bar.append(refresh, fit, updated, feeds);
+    var facBtn = el('button', 'button fac-toggle', 'Facilities'); facBtn.type = 'button'; facBtn.id = 'boardFacilities';
+    facBtn.setAttribute('aria-pressed', 'false'); facBtn.disabled = true; facBtn.title = 'Needs the map basemap';
+    facBtn.addEventListener('click', function () { setFacilities(!st.fac.on, true); });
+    var prague = el('button', 'button quiet', 'Zoom to Prague'); prague.type = 'button'; prague.id = 'boardPrague';
+    prague.addEventListener('click', function () { zoomToPrague(); });
+    var facStatus = el('span', 'fac-status', ''); facStatus.id = 'boardFacilityStatus'; facStatus.setAttribute('role', 'status');
+    bar.append(refresh, fit, facBtn, prague, facStatus, updated, feeds);
+    try { st.fac.pref = window.localStorage.getItem('seclayer.board.facilities') === '1'; } catch (e) { st.fac.pref = false; }
+    var legend = el('div', 'fac-legend'); legend.id = 'boardFacilityLegend'; legend.hidden = true;
 
     var notice = el('div', 'notice'); notice.id = 'boardNotice'; notice.setAttribute('role', 'status'); notice.setAttribute('aria-live', 'polite');
     var mapHost = el('div', 'board-map-host'); mapHost.id = 'boardMapHost';
     var empty = el('p', 'board-empty', 'No monitored sites. Search the catalog to add one.'); empty.id = 'boardEmpty'; empty.hidden = true;
-    left.append(bar, notice, mapHost, empty);
+    left.append(bar, legend, notice, mapHost, empty);
 
     right.append(buildAddPanel());
     var list = el('div', 'site-list'); list.id = 'siteList'; list.setAttribute('aria-label', 'Monitored sites');
@@ -374,6 +384,7 @@
     host.prepend(n);
   }
   function stopView() {
+    facTeardown();
     if (st.map) { st.map.remove(); st.map = null; }
     st.layers = new Map(); st.canvas = null; st.mode = null;
     var host = $('#boardMapHost'); Array.from(host.children).forEach(function (c) { c.remove(); });
@@ -389,9 +400,190 @@
     }).addTo(st.map);
     st.map.on('popupclose', function () { /* selection stays until Escape or another pick */ });
     setTimeout(function () { if (st.map) st.map.invalidateSize(); }, 0);
+    facStart();
+    if (st.pendingFocus) { var pf = st.pendingFocus; st.pendingFocus = null; focusFacility(pf); }
+  }
+
+  // ---- Facilities layer (T30) --------------------------------------------------------------
+  function facEls() { return { btn: $('#boardFacilities'), status: $('#boardFacilityStatus'), legend: $('#boardFacilityLegend') }; }
+  function facSetStatus(text, retry) {
+    var e = facEls(); if (!e.status) return;
+    e.status.replaceChildren(document.createTextNode(text || ''));
+    if (retry) {
+      var b = el('button', 'link-button', 'Retry'); b.type = 'button';
+      b.addEventListener('click', function () { st.fac.lastOk = false; facFetch(); });
+      e.status.append(' ', b);
+    }
+  }
+  function facSyncButton() {
+    var e = facEls(); if (!e.btn) return;
+    var ready = st.mode === 'leaflet' && !!st.map;
+    e.btn.disabled = !ready;
+    e.btn.title = ready ? 'Show hospitals, police and fire stations (OpenStreetMap)' : 'Needs the map basemap';
+    var pressed = ready && st.fac.on;
+    e.btn.setAttribute('aria-pressed', pressed ? 'true' : 'false'); e.btn.classList.toggle('active', pressed);
+    if (!ready) facSetStatus(st.mode === 'canvas' ? 'Map unavailable' : '');
+    renderFacLegend();
+  }
+  function renderFacLegend() {
+    var e = facEls(); if (!e.legend) return;
+    e.legend.replaceChildren();
+    var show = st.mode === 'leaflet' && st.fac.on;
+    e.legend.hidden = !show; if (!show) return;
+    var counts = H.countByKind(st.fac.items);
+    H.FACILITY_KINDS.forEach(function (k) {
+      var meta = H.facilityKindMeta(k), on = st.fac.kinds[k];
+      var chip = el('button', 'fac-chip' + (on ? ' active' : ''), ''); chip.type = 'button'; chip.setAttribute('aria-pressed', on ? 'true' : 'false');
+      var dot = el('span', 'fac-chip-dot fac-' + k, meta.glyph); chip.append(dot, document.createTextNode(' ' + meta.plural + ' ' + counts[k]));
+      chip.addEventListener('click', function () {
+        st.fac.kinds[k] = !st.fac.kinds[k];
+        if (!H.FACILITY_KINDS.some(function (x) { return st.fac.kinds[x]; })) st.fac.kinds[k] = true;
+        if (st.fac.complete) facDraw(); else { st.fac.lastKey = null; facFetch(); }
+        renderFacLegend();
+      });
+      e.legend.append(chip);
+    });
+  }
+  function facAbort() {
+    clearTimeout(st.fac.timer); st.fac.timer = null;
+    if (st.fac.inflight) { try { st.fac.inflight.abort(); } catch (e) { /* ignore */ } st.fac.inflight = null; }
+  }
+  function facClear() {
+    if (st.fac.layerGroup) st.fac.layerGroup.clearLayers();
+    st.fac.markers = new Map(); st.fac.items = []; st.fac.complete = false;
+  }
+  function facTeardown() {
+    facAbort();
+    st.fac.layerGroup = null; st.fac.markers = new Map(); st.fac.items = [];
+    st.fac.lastKey = null; st.fac.lastOk = false; st.fac.lastTruncated = false; st.fac.complete = false;
+  }
+  function facStart() {
+    var map = st.map, L = st.L;
+    if (!map) return;
+    if (!map.getPane('facPane')) { var p = map.createPane('facPane'); p.style.zIndex = 450; }
+    st.fac.layerGroup = L.layerGroup();
+    map.on('moveend', function () { if (st.fac.on) facSchedule(400); });
+    if (st.fac.pref) st.fac.on = true;
+    if (st.fac.on) { st.fac.layerGroup.addTo(map); map.attributionControl.addAttribution(H.FACILITY_ATTRIBUTION); }
+    facSyncButton();
+    if (st.fac.on) facFetch();
+  }
+  function setFacilities(on, byUser) {
+    if (st.mode !== 'leaflet' || !st.map || !st.fac.layerGroup) return;
+    var map = st.map;
+    st.fac.on = !!on;
+    if (byUser) {
+      st.fac.pref = st.fac.on;
+      try { if (st.fac.on) window.localStorage.setItem('seclayer.board.facilities', '1'); else window.localStorage.removeItem('seclayer.board.facilities'); } catch (e) { /* storage blocked */ }
+    }
+    if (st.fac.on) {
+      st.fac.layerGroup.addTo(map); map.attributionControl.addAttribution(H.FACILITY_ATTRIBUTION);
+      st.fac.lastKey = null; facFetch();
+    } else {
+      facAbort(); map.removeLayer(st.fac.layerGroup); map.attributionControl.removeAttribution(H.FACILITY_ATTRIBUTION);
+      facClear(); st.fac.lastKey = null; st.fac.lastOk = false; facSetStatus('');
+    }
+    facSyncButton();
+  }
+  function facSchedule(ms) { clearTimeout(st.fac.timer); st.fac.timer = setTimeout(facFetch, ms); }
+  function activeKinds() { return H.FACILITY_KINDS.filter(function (k) { return st.fac.kinds[k]; }); }
+  function facFetch() {
+    var f = st.fac, map = st.map;
+    clearTimeout(f.timer); f.timer = null;
+    if (!map || !f.on || st.mode !== 'leaflet') return;
+    if (!H.facilityZoomOk(map.getZoom())) {
+      facAbort(); facClear(); f.lastKey = null; f.lastOk = false; renderFacLegend();
+      facSetStatus('Zoom in to see facilities (zoom 9+)'); return;
+    }
+    var b = map.getBounds(), clamp = H.facilityClampBounds({ west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() });
+    var kinds = activeKinds(), url = clamp ? H.facilityQuery(clamp, kinds, H.FACILITY_LIMIT) : null;
+    if (!url) { facAbort(); facSetStatus('Zoom in to see facilities (zoom 9+)'); return; }
+    var key = url;
+    if (H.facilityRequestGate({ lastKey: f.lastKey, lastOk: f.lastOk, latestSeq: f.seq, on: f.on }, key) === 'skip') return;
+    if (f.inflight) { try { f.inflight.abort(); } catch (e) { /* ignore */ } }
+    var seq = ++f.seq, ctl = new AbortController(); f.inflight = ctl;
+    facSetStatus('Loading facilities\u2026');
+    api(url, { signal: ctl.signal }).then(function (body) {
+      if (H.facilityRequestGate({ lastKey: null, lastOk: false, latestSeq: f.seq, on: f.on }, key, seq) === 'drop' || st.fac !== f) return;
+      f.inflight = null; f.lastKey = key; f.lastOk = true;
+      f.items = H.mergeFacilityItems(body && body.items);
+      f.truncated = !!(body && body.next_cursor); f.lastTruncated = f.truncated;
+      f.complete = !f.truncated && kinds.length === 3;
+      facDraw(clamp.clamped);
+    }).catch(function (e) {
+      if (e && e.name === 'AbortError') return;
+      if (seq !== f.seq || !f.on) return;
+      f.inflight = null; f.lastOk = false;
+      facSetStatus('Facilities unavailable (' + (e && e.message ? e.message : 'error') + ')', true);
+    });
+  }
+  function facDraw(clamped) {
+    var f = st.fac, L = st.L; if (!f.layerGroup || !st.map) return;
+    f.layerGroup.clearLayers(); f.markers = new Map();
+    var shown = f.items.filter(function (x) { return f.kinds[x.kind] !== false; });
+    var z = { hospital: 200, police: 100, fire_station: 0 };
+    shown.forEach(function (x) {
+      var meta = H.facilityKindMeta(x.kind);
+      var cls = 'fac-marker fac-' + x.kind + (x.kind === 'hospital' && x.emergency === true ? ' fac-emergency' : '');
+      var icon = L.divIcon({ className: cls, iconSize: [22, 22], iconAnchor: [11, 11], html: meta.glyph });
+      var m = L.marker([x.point[1], x.point[0]], { icon: icon, pane: 'facPane', keyboard: false, title: H.facilityTitle(x), zIndexOffset: z[x.kind] || 0 });
+      m.bindPopup(function () { return facPopupNode(x); });
+      f.layerGroup.addLayer(m); if (x.id !== undefined) f.markers.set(String(x.id), m);
+    });
+    var c = H.countByKind(shown);
+    var text = shown.length === 0 ? '0 facilities in view' : shown.length + ' facilities (' + c.hospital + ' hospitals, ' + c.police + ' police, ' + c.fire_station + ' fire)';
+    if (f.truncated) text += ' \u00b7 showing first ' + H.FACILITY_LIMIT + ', zoom in for more';
+    if (clamped) text += ' \u00b7 centre of view only';
+    facSetStatus(text); renderFacLegend();
+  }
+  function facPopupNode(f) {
+    var m = H.facilityPopupModel(f), n = el('div', 'site-popup fac-popup');
+    n.append(el('strong', null, m.title));
+    n.append(el('div', 'subtle', m.kindLabel + (m.subtype ? ' \u00b7 ' + m.subtype : '')));
+    var pills = el('div', 'fac-pills');
+    if (m.emergency === true) pills.append(el('span', 'pill emergency', 'Emergency'));
+    if (m.helipad) pills.append(el('span', 'pill', 'Helipad'));
+    if (m.beds !== null) pills.append(el('span', 'pill', m.beds + ' beds'));
+    if (pills.children.length) n.append(pills);
+    if (m.speciality.text) {
+      var sp = el('div', null, m.speciality.text);
+      if (m.speciality.inferred) { var inf = el('span', 'inferred', ' inferred from name'); inf.title = 'Specialities guessed from the facility name; OSM does not tag them'; sp.append(inf); }
+      n.append(sp);
+    }
+    if (m.description) n.append(el('div', 'subtle', m.description));
+    if (m.address) n.append(el('div', null, m.address));
+    if (m.phone) {
+      if (m.phone.href) { var a = el('a', null, m.phone.text); a.href = m.phone.href; var d = el('div'); d.append(a); n.append(d); } else n.append(el('div', null, m.phone.text));
+    }
+    if (m.website) { var w = el('a', null, m.website.text); w.href = m.website.href; w.target = '_blank'; w.rel = 'noopener noreferrer'; var wd = el('div'); wd.append(w); n.append(wd); }
+    if (m.email) n.append(el('div', null, m.email));
+    if (m.openingHours) n.append(el('div', null, 'Hours: ' + m.openingHours));
+    if (m.operator) n.append(el('div', null, 'Operator: ' + m.operator));
+    n.append(el('div', 'subtle', 'Source: ' + m.source));
+    return n;
+  }
+  function focusFacility(point) {
+    if (!Array.isArray(point) || !isFinite(point[0]) || !isFinite(point[1])) return;
+    if (st.mode !== 'leaflet' || !st.map) {
+      if (st.mode === 'canvas') { toast('Basemap unavailable, facilities need the map'); return; }
+      st.pendingFocus = point; return;
+    }
+    setFacilities(true, true);
+    st.map.setView([point[1], point[0]], 14);
+  }
+  function zoomToPrague() {
+    var pt = [14.26, 50.1008];
+    if (st.overview) {
+      var lk = st.overview.airfields.filter(function (a) { return H.siteId(a) === 'LKPR' && Array.isArray(a.point); })[0];
+      if (lk) pt = lk.point;
+    }
+    if (st.mode === 'canvas') { toast('Basemap unavailable, facilities need the map'); return; }
+    if (st.mode !== 'leaflet' || !st.map) { st.pendingFocus = pt; ensureView(); return; }
+    setFacilities(true, true);
+    st.map.setView([pt[1], pt[0]], 11);
   }
   function startCanvas() {
-    st.mode = 'canvas';
+    st.mode = 'canvas'; facSyncButton();
     var host = $('#boardMapHost'); host.replaceChildren();
     st.canvas = el('canvas', 'board-canvas'); st.canvas.height = 420;
     st.canvas.addEventListener('click', canvasClick);
@@ -512,7 +704,13 @@
     st.visible = false; pane.hidden = true; main.hidden = false; setButtons(false); stopTimer();
     if (location.hash === '#monitoring') history.replaceState(null, '', location.pathname + location.search);
   }
-  window.Board = { show: show, hide: hide };
+  function showFacility(point) {
+    show();
+    if (st.mode === 'leaflet' && st.map) focusFacility(point);
+    else if (st.mode === 'canvas') toast('Basemap unavailable, facilities need the map');
+    else { st.pendingFocus = point; ensureView(); }
+  }
+  window.Board = { show: show, hide: hide, showFacility: showFacility };
   $('#viewBoard').addEventListener('click', show);
   $('#viewFeed').addEventListener('click', hide);
   document.addEventListener('visibilitychange', function () { if (st.visible && !document.hidden) load(); });

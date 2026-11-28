@@ -6,7 +6,7 @@
   const escText = (value) => value == null ? '' : String(value);
   const api = async (path, options = {}) => {
     const response = await fetch(path, {...options, headers:{...(options.body ? {'Content-Type':'application/json'} : {}), ...(options.headers || {})}});
-    if (!response.ok) { let msg = `Request failed (${response.status})`; try { const body = await response.json(); msg = body.detail?.message || body.detail || body.message || msg; } catch {} throw new Error(String(msg).slice(0,180)); }
+    if (!response.ok) { let msg = `Request failed (${response.status})`, code = null; try { const body = await response.json(); code = typeof body.detail?.code === 'string' ? body.detail.code : null; msg = body.detail?.message || body.detail || body.message || msg; } catch {} const err = new Error(String(msg).slice(0,180)); err.status = response.status; err.code = code; throw err; }
     if (response.status === 204) return null;
     return response.headers.get('content-type')?.includes('application/json') ? response.json() : response;
   };
@@ -64,6 +64,71 @@
     const meta=document.createElement('div');meta.className='event-meta';const add=(txt,cls='pill')=>{const x=document.createElement('span');x.className=cls;x.textContent=txt;meta.append(x);};if(s.airfield)add(`Airfield ${s.airfield}`);if(s.registration)add(`Registration ${s.registration}`);if(s.callsign)add(`Callsign ${s.callsign}`);if(s.icao24)add(`ICAO24 ${s.icao24}`);if(s.operator)add(`Operator ${s.operator}`);if(s.name)add(`Vessel ${s.name}`);if(s.mmsi)add(`MMSI ${s.mmsi}`);if(s.imo)add(`IMO ${s.imo}`);if(s.flag)add(`Flag ${String(s.flag).length===2?String(s.flag).toUpperCase():s.flag}`,'pill flag-pill');if(s.port)add(`Port ${s.port}`);add(`Score ${Number.isFinite(e.score)?e.score.toFixed(2):'—'}`,'pill score-pill');add(`Confidence ${Number.isFinite(e.confidence)?e.confidence.toFixed(2):'—'}`,'pill confidence-pill');detail.append(meta);
     const summary=document.createElement('p');summary.className='summary';summary.textContent=e.summary||'No event summary provided.';detail.append(summary);
     const sec=document.createElement('section');sec.className='detail-section';const eh=document.createElement('h3');eh.textContent='Evidence';sec.append(eh);const evid=Array.isArray(e.evidence)?e.evidence:[];if(!evid.length){const p=document.createElement('p');p.className='subtle';p.textContent='No evidence attached to this alert.';sec.append(p);}else for(const item of evid){const card=document.createElement('div');card.className='evidence-item';const info=document.createElement('div');const nm=document.createElement('div');nm.className='evidence-name';nm.textContent=item.kind||'Evidence';const src=document.createElement('div');src.className='evidence-source';src.textContent=item.source||'Source not specified';info.append(nm,src);const btn=document.createElement('button');btn.className='button';btn.textContent='View';btn.addEventListener('click',()=>viewEvidence(a,item,card));card.append(info,btn);sec.append(card);}detail.append(sec);
+    renderResponders(a);
+  }
+  const contextCache = new Map();
+  function renderResponders(a) {
+    const BH = window.BoardHelpers; if (!BH) return;
+    const sec = document.createElement('section'); sec.className = 'detail-section responders'; const h = document.createElement('h3'); h.textContent = 'Nearby responders'; sec.append(h);
+    const body = document.createElement('div'); sec.append(body); detail.append(sec);
+    const load = () => {
+      body.replaceChildren(textNode('Loading nearby responders…', 'subtle'));
+      if (!contextCache.has(a.id)) {
+        const p = api(`/api/alerts/${encodeURIComponent(a.id)}/context`);
+        contextCache.set(a.id, p);
+        p.catch(err => { if (!(err.status === 404 && err.code === 'context_not_found') && contextCache.get(a.id) === p) contextCache.delete(a.id); });
+      }
+      contextCache.get(a.id).then(ctx => {
+        if (state.selected !== a.id || !sec.isConnected) return;
+        paintResponders(body, ctx, BH);
+      }, err => {
+        if (state.selected !== a.id || !sec.isConnected) return;
+        if (err.status === 404 && err.code === 'context_not_found') { body.replaceChildren(textNode('No facility data near this event', 'subtle')); return; }
+        body.replaceChildren(textNode(`Nearby responders unavailable (${err.message})`, 'subtle'));
+        if (err.code !== 'alert_not_found') { const r = document.createElement('button'); r.type = 'button'; r.className = 'button quiet'; r.textContent = 'Retry'; r.addEventListener('click', load); body.append(r); }
+      });
+    };
+    load();
+  }
+  function paintResponders(body, ctx, BH) {
+    body.replaceChildren();
+    if (BH.respondersEmpty(ctx)) { body.append(textNode('No facility data near this event', 'subtle')); return; }
+    if (Number.isFinite(ctx.radius_km)) body.append(textNode(`Within ${ctx.radius_km} km of the event point`, 'subtle'));
+    for (const kind of BH.FACILITY_KINDS) {
+      const meta = BH.facilityKindMeta(kind), raw = Array.isArray(ctx.responders?.[kind]) ? ctx.responders[kind] : [];
+      const items = (kind === 'hospital' ? BH.sortResponders(raw) : [...raw].sort((x, y) => (Number.isFinite(x?.distance_km) ? x.distance_km : Infinity) - (Number.isFinite(y?.distance_km) ? y.distance_km : Infinity))).slice(0, 3);
+      const group = document.createElement('div'); group.className = 'responder-group';
+      const gh = document.createElement('h4'); gh.textContent = `${meta.plural} (${items.length})`; group.append(gh);
+      if (!items.length) group.append(textNode('None found within this radius', 'subtle'));
+      items.forEach(f => group.append(responderItem(f, BH)));
+      body.append(group);
+    }
+    body.append(textNode('Source: OpenStreetMap contributors (ODbL). Not an official registry; no live availability.', 'subtle responders-source'));
+  }
+  function responderItem(f, BH) {
+    const m = BH.facilityPopupModel(f), item = document.createElement('div'); item.className = 'responder';
+    const l1 = document.createElement('div'); l1.className = 'responder-name'; const nm = document.createElement('strong'); nm.textContent = m.title; l1.append(nm);
+    const pill = (t, c = 'pill') => { const x = document.createElement('span'); x.className = c; x.textContent = t; l1.append(' ', x); };
+    if (m.subtype) pill(m.subtype);
+    if (f.kind === 'hospital' && f.emergency === true) pill('Emergency', 'pill emergency');
+    if (f.kind === 'hospital' && f.helipad === true) pill('Helipad');
+    item.append(l1);
+    if (m.description) item.append(textNode(m.description, 'subtle'));
+    if (f.kind === 'hospital' && m.speciality.text) {
+      const l2 = document.createElement('div'); l2.className = 'responder-spec'; l2.append(m.speciality.text);
+      if (m.speciality.inferred) { const i = document.createElement('span'); i.className = 'inferred'; i.textContent = ' inferred from name'; i.title = 'Specialities guessed from the facility name; OSM does not tag them'; l2.append(i); }
+      item.append(l2);
+    }
+    const l3 = document.createElement('div'); l3.className = 'responder-line'; const parts = [BH.formatDistance(f?.distance_km)];
+    l3.append(parts[0]);
+    const sep = () => l3.append(' · ');
+    if (m.phone) { sep(); if (m.phone.href) { const a = document.createElement('a'); a.href = m.phone.href; a.textContent = m.phone.text; l3.append(a); } else l3.append(m.phone.text); }
+    if (m.website) { sep(); const a = document.createElement('a'); a.href = m.website.href; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = m.website.text; l3.append(a); }
+    if (m.email) { sep(); l3.append(m.email); }
+    if (m.address) { sep(); l3.append(m.address); }
+    item.append(l3);
+    if (window.Board?.showFacility && Array.isArray(f?.point)) { const b = document.createElement('button'); b.type = 'button'; b.className = 'link-button'; b.textContent = 'Show on map'; b.addEventListener('click', () => window.Board.showFacility(f.point)); item.append(b); }
+    return item;
   }
   async function viewEvidence(a,item,card){ const content=document.createElement('div');content.className='evidence-content';content.textContent='Loading evidence…';const old=card.querySelector('.evidence-content');old?.remove();card.append(content);try{const r=await api(`/api/alerts/${encodeURIComponent(a.id)}/evidence/${encodeURIComponent(item.id)}`);let obj=r,img=null;if(r instanceof Response){const blob=await r.blob();if((r.headers.get('content-type')||'').startsWith('image/png')){const u=URL.createObjectURL(blob);state.urls.add(u);img=document.createElement('img');img.src=u;img.alt=`${item.kind||'Evidence'} image`;img.style.maxWidth='100%';}else obj=JSON.parse(await blob.text());}content.replaceChildren();if(img)content.append(img);else renderEvidenceObject(item,obj,content);}catch(err){content.textContent=`Evidence unavailable or invalid (${err.message}).`;}}
   function renderEvidenceObject(item,obj,host){if(item.kind==='coverage'){renderCoverage(obj,host);return;}if(item.kind==='track'){renderTrack(obj,host);return;}if(item.kind==='watchlist_hit'&&renderWatchlistHit(obj,host))return;const pre=document.createElement('pre');pre.className='coverage-raw';pre.textContent=JSON.stringify(obj,null,2);host.append(pre);}

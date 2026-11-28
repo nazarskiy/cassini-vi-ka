@@ -188,3 +188,25 @@ class LayerClient:
     async def layer_status(self) -> dict[str, Any]:
         response = await self._request("GET", "/v1/status")
         return response.json()
+
+    async def event_context(self, event_id: str) -> dict[str, Any]:
+        response = await self._request("GET", f"/v1/events/{quote(event_id, safe='')}/context")
+        return response.json()
+
+    async def list_facilities(
+        self,
+        *,
+        bbox: tuple[float, float, float, float],
+        kinds: Sequence[str] | None,
+        limit: int,
+    ) -> dict[str, Any]:
+        params: list[tuple[str, str]] = [("bbox", ",".join(repr(float(v)) for v in bbox))]
+        if kinds and set(kinds) != {"hospital", "police", "fire_station"}:
+            for kind in kinds:
+                params.append(("kind", kind))
+        params.append(("limit", str(limit)))
+        response = await self._request("GET", "/v1/facilities", params=params)
+        body = response.json()
+        if isinstance(body, list):
+            return {"items": body, "next_cursor": None}
+        return body

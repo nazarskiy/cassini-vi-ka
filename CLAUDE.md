@@ -194,6 +194,45 @@ Business ask: monitor different ports and airports in real time; the monitored s
   - Dark or spoofed AIS is not detected.
   - A runtime-added airfield shows `no_baseline` until live history builds up.
 
+### 4.6 Facilities: hospitals, police, fire stations (approved 28 Nov)
+Business ask: the platform holds emergency-service facilities with their speciality and metadata, and shows the nearest responders for each event. The event schema is unchanged; event context is computed on read.
+- **Source:** OpenStreetMap via the Overpass API (ODbL), with retry and mirror fallback. Built offline by `python -m seclayer.facilities build` into `data/facilities.parquet` plus `data/facilities_meta.json`. The layer never calls Overpass on a request path; it reads the file and reloads it when it changes.
+- **Coverage:** all of Czechia, plus a 50 km ring around every monitored EU airfield and port. A site added at runtime triggers a best-effort background fetch of its ring (T28b).
+- **Kinds:** `hospital`, `police`, `fire_station`.
+- **Facility record:**
+```jsonc
+{
+  "id": "osm-way-123",                     // URL-safe, from the OSM element
+  "kind": "hospital | police | fire_station",
+  "name": "…", "name_en": "…",
+  "point": [lon, lat], "h3": "…",          // res 7
+  "country": "CZ",                          // ISO 3166-1 alpha-2
+  "address": {"street": "…", "housenumber": "…", "postcode": "…", "city": "…"},
+  "operator": "…", "operator_type": "public | private | government | …",
+  "phone": "…", "website": "…", "email": "…", "opening_hours": "…", "wikidata": "Q…",
+  "subtype": "…",   // hospital: general|university|psychiatric|children|rehabilitation|specialised|other
+                    // police: state|municipal|border|other; fire_station: professional|volunteer|company|other
+  "specialities": ["trauma", "paediatrics"],
+  "speciality_source": "osm | inferred_from_name | null",
+  "emergency": true, "beds": 1200,
+  "helipad": true,                          // aeroway=helipad within 300 m
+  "description": "…",                       // generated, 1–2 lines
+  "source": {"name": "OpenStreetMap", "license": "ODbL", "osm_id": "way/123", "retrieved_at": "…Z"}
+}
+```
+  Hospital-only fields (`specialities`, `speciality_source`, `emergency`, `beds`, `helipad`) are null for other kinds.
+- **REST** (all under `X-API-Key`):
+  | Method | Path | Returns |
+  |---|---|---|
+  | GET | `/v1/facilities?kind[]&country&bbox&near=lon,lat&radius_km&speciality[]&emergency&q&limit&cursor` | `{items, next_cursor}`. `radius_km` ≤ 100 (default 25, used with `near`); `limit` ≤ 500 (default 100). With `near`, items are sorted by distance and carry `distance_km`. |
+  | GET | `/v1/facilities/{id}` | Facility (404 if unknown) |
+  | GET | `/v1/facilities/coverage` | counts per kind and country, regions, `retrieved_at` |
+  | GET | `/v1/events/{id}/context` | `{event_id, point, radius_km, responders: {hospital: [...], police: [...], fire_station: [...]}}`: nearest 3 per kind, emergency hospitals first, each with `distance_km` |
+- **MCP** (read-only): `find_facilities(kind, near | airfield | port | event_id, radius_km, speciality, emergency, limit ≤ 50)`, `get_event_context(id)`. `explain_event` (MCP and A2A) gains a "Nearby responders" section.
+- **A2A:** skill `find_facilities`; the text parser adds `hospitals near LKPR`, `police near FIHEL`, `fire stations near EKCH`, `responders for evt_…`.
+- **Alerts app:** the event detail shows a "Nearby responders" panel, and the board map has a toggleable facilities layer. Both use only the public API.
+- **Limits:** OSM completeness varies by country. Only about 10% of Czech hospitals (31 of 303) tag specialities; the rest are inferred from names and labelled `inferred_from_name`. There is no capacity or live availability data, and this is not an official registry.
+
 ## 5. Plan and task board
 Approved 28 Nov.
 
@@ -233,6 +272,10 @@ Approved 28 Nov.
 | T25 | Alerts app: port/vessel targets, maritime rendering, live monitoring board; dev console Sites | T19, T24 | [T25](specs/T25-monitoring-board.md) | done | T25a: board (Leaflet/OSM, canvas fallback), `/api/sites` proxy, seed top-up (5 rules), subscription filter re-sync incl. watchlist_vessel; 84 py + 8 JS tests. T25b: console Sites tab; 64 py + 38 JS tests. Suite 1011 passed. Headless browser check still open (no Chromium on this Mac) |
 | T26 | Runbook, pitch, state update for live sites | T25 | – | done | RUNBOOK "Live sites demo" section + stale `--airfield`/rules_total lines fixed; PITCH §12 maritime story, metrics, demo beat, limits |
 | T27 | Demo polish: sticky board map, one feed row per event, port alert state on watchlisted_now, flag chip, branding; console SIGINT hang, `--port`, uncapped chips | T25 | [T27](specs/T27-demo-polish.md) | done | Headless check: grouped feed ("Matched: …"), group ack, sticky map, 0 console errors; console exits ~3 s after SIGINT with SSE open. Suite 1020 passed, 5 skipped; JS 57 |
+| T28 | Facilities data: Overpass client (retry, mirrors), OSM tags → Facility normaliser (CZ operator rules, speciality inference, description, helipad join), build CLI → `data/facilities.parquet`, `FacilityStore` query module | – | [T28](specs/T28-facilities-data.md) | in progress | §4.6; spec approved after 2 review rounds; split into part 1 (model/store) + part 2 (overpass/normalise/build) |
+| T28b | Background ring fetch for sites added at runtime | T28 | [T28](specs/T28-facilities-data.md) | approved | §4.6 |
+| T29 | Facilities exposure: REST `/v1/facilities*`, `/v1/events/{id}/context`, MCP `find_facilities` + `get_event_context`, explain "Nearby responders", A2A skill + text | T28 | [T29](specs/T29-facilities-api.md) | approved | §4.6; waits on T28 code |
+| T30 | Alerts app: "Nearby responders" panel, board facilities layer | T29 | [T30](specs/T30-facilities-ui.md) | implemented | §4.6; spec approved after 2 rounds. Alerts pytest 134 passed, 1 skipped; node 33 passed (fake layer). Browser check vs real layer pending T29 |
 
 ## 6. Repo map
 - [CLAUDE.md](CLAUDE.md): project context, Contract, current state, task board.

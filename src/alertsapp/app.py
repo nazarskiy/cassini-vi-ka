@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import math
 import re
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -30,6 +31,28 @@ MAX_HOOK_BYTES = 2_097_152
 RULE_ID = re.compile(r"^rul_[0-9A-HJKMNP-TV-Z]{26}$")
 ALERT_ID = re.compile(r"^alr_[0-9A-HJKMNP-TV-Z]{26}$")
 EVIDENCE_ID = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+
+
+FACILITY_KINDS = ("hospital", "police", "fire_station")
+MAX_BBOX_LON_SPAN = 8.0
+MAX_BBOX_LAT_SPAN = 5.0
+
+
+def _parse_bbox(raw: str | None) -> tuple[float, float, float, float]:
+    parts = (raw or "").split(",")
+    try:
+        if len(parts) != 4:
+            raise ValueError
+        w, s, e, n = (float(p) for p in parts)
+    except ValueError:
+        raise _err(422, "invalid_bbox", "bbox must be minLon,minLat,maxLon,maxLat") from None
+    if not all(math.isfinite(v) for v in (w, s, e, n)) or not (
+        -180 <= w <= 180 and -180 <= e <= 180 and -90 <= s <= 90 and -90 <= n <= 90
+    ) or w >= e or s >= n:
+        raise _err(422, "invalid_bbox", "bbox out of range or not min<max")
+    if e - w > MAX_BBOX_LON_SPAN or n - s > MAX_BBOX_LAT_SPAN:
+        raise _err(422, "invalid_bbox", "bbox too large, zoom in")
+    return w, s, e, n
 
 
 def _err(status: int, code: str, message: str) -> HTTPException:
@@ -197,6 +220,46 @@ def create_app(
             "Cache-Control": "private, max-age=31536000, immutable",
             "X-Content-Type-Options": "nosniff",
         })
+
+    @app.get("/api/alerts/{alert_id}/context")
+    async def alert_context(alert_id: str):
+        alert = get_alert(alert_id)
+        try:
+            body = await layer.event_context(alert.event_id)
+        except LayerNotFound as exc:
+            raise _err(404, "context_not_found", "no context for this event") from exc
+        except LayerRejected as exc:
+            raise _err(502, "layer_rejected", "layer rejected context request") from exc
+        except LayerUnavailable as exc:
+            raise _err(502, "layer_unavailable", "layer is unavailable") from exc
+        if not isinstance(body, dict):
+            raise _err(502, "layer_bad_response", "unexpected context response")
+        return body
+
+    @app.get("/api/facilities")
+    async def facilities(
+        bbox: str | None = None,
+        kind: list[str] = Query(default=[]),
+        limit: int = Query(500, ge=1, le=500),
+    ):
+        box = _parse_bbox(bbox)
+        kinds: list[str] = []
+        for item in kind:
+            if item not in FACILITY_KINDS:
+                raise _err(422, "invalid_kind", "kind must be hospital, police or fire_station")
+            if item not in kinds:
+                kinds.append(item)
+        try:
+            body = await layer.list_facilities(bbox=box, kinds=kinds or None, limit=limit)
+        except LayerNotFound as exc:
+            raise _err(502, "facilities_unsupported", "layer has no facilities API") from exc
+        except LayerRejected as exc:
+            raise _err(502, "layer_rejected", "layer rejected facilities request") from exc
+        except LayerUnavailable as exc:
+            raise _err(502, "layer_unavailable", "layer is unavailable") from exc
+        if not isinstance(body, dict) or not isinstance(body.get("items"), list):
+            raise _err(502, "layer_bad_response", "unexpected facilities response")
+        return body
 
     @app.get("/api/stream")
     async def stream(request: Request, last_event_id: str | None = Header(None, alias="Last-Event-ID")):
