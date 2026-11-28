@@ -28,9 +28,9 @@ def test_card_is_public_and_declares_api_key(build_a2a_app, tmp_path):
     assert scheme["name"] == "X-API-Key" and scheme["location"] == "header"
     assert card["securityRequirements"]
     ids = {s["id"] for s in card["skills"]}
-    assert {"query_events", "explain_event"} <= ids and "watch" not in ids
+    assert {"query_events", "explain_event"} <= ids and "watch" in ids
     assert card["supportedInterfaces"][0]["url"] == "https://layer.example.com/a2a"
-    assert not card["capabilities"].get("streaming") and not card["capabilities"].get("pushNotifications")
+    assert card["capabilities"]["streaming"] is True and card["capabilities"]["pushNotifications"] is True
 
 
 def test_post_a2a_auth(build_a2a_app, tmp_path, app):

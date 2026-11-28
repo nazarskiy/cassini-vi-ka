@@ -31,6 +31,9 @@ MAX_RESPONSE_BYTES_READ: int = 1024
 USER_AGENT: str = "seclayer-webhooks/0.1"
 
 
+EventListener = Callable[[Sequence[Event]], None]
+
+
 @dataclass(frozen=True)
 class RetryPolicy:
     delays_s: tuple[float, ...] = RETRY_DELAYS_S
@@ -64,6 +67,7 @@ class WebhookDispatcher:
         self._closed = False
         self._client: httpx.AsyncClient | None = None  # loop thread only
         self._sem: asyncio.Semaphore | None = None  # loop thread only
+        self._listeners: list[EventListener] = []  # replaced, never mutated in place
 
     # ---- public API --------------------------------------------------
     @property
@@ -71,9 +75,20 @@ class WebhookDispatcher:
         with self._cond:
             return self._pending
 
+    def add_listener(self, listener: EventListener) -> None:
+        """Register a callback run for every non-empty dispatch (must not block; exceptions are logged)."""
+        with self._cond:
+            self._listeners = [*self._listeners, listener]
+
     def dispatch(self, events: Sequence[Event]) -> int:
         """Match + schedule. Non-blocking, thread-safe, never raises. Returns deliveries scheduled."""
         try:
+            if events:
+                for fn in tuple(self._listeners):
+                    try:
+                        fn(events)
+                    except Exception:
+                        logger.exception("event listener failed")
             scheduled = 0
             snapshot = self._subs.snapshot()
             for event in events:

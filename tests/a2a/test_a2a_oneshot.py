@@ -157,10 +157,3 @@ def test_blank_text_part(app):
     assert len(r_empty) == 1 and r_empty[0].WhichOneof("payload") == "message"
     assert "events at EKCH last 24h" in "".join(p.text for p in r_empty[0].message.parts)
     assert final_task(r_space).status.state == TaskState.TASK_STATE_INPUT_REQUIRED
-
-
-def test_watch_not_enabled_in_t16a(app):
-    [resp] = run_a2a(app, _msg(new_text_part("watch icao24 4b1814")))
-    task = final_task(resp)
-    assert task.status.state == TaskState.TASK_STATE_INPUT_REQUIRED
-    assert "watch is not enabled" in status_text(task)
