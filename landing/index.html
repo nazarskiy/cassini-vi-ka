@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LifeGuard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE occasion, but clinical: a landing for a cockpit medical-diversion aid, calm and exact
+   IDEA an aeronautical chart and the pilot's electronic flight bag (iPad) with the magenta route line
+   PICTURE the EFB itself: night chart of the Portuguese coast, the flight, air-ambulance range rings, ranked diversions
+   COLOUR white ground, chart ink, aero-chart blue as support, magenta for route and recommendation
+   TYPE Barlow Semi Condensed (avionics/signage lettering) + Inter
+   LAYOUT nav; title across the top with the EFB full width beneath; then problem, method, data, users, limits, footer; phone stacks map above ranking */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a1219);--ink:light-dark(#0c1a24,#e6edf2);--mute:light-dark(#4f606d,#9fb0bd);--line:light-dark(#d9e1e7,#22313c);--blue:light-dark(#1663b0,#5aa2e6);--blue-f:light-dark(#e8f1fa,#0f2233);--mag:light-dark(#c0187a,#ff5cb4);--panel:light-dark(#f4f7f9,#101b24)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Barlow Semi Condensed",Inter,sans-serif;font-weight:600;letter-spacing:-.01em;line-height:1.05;text-wrap:balance;margin:0}
+h1{font-size:clamp(34px,5vw,54px)}
+h2{font-size:clamp(28px,3.4vw,40px)}
+h3{font-size:22px}
+p{margin:0}
+a{color:var(--blue)}
+.wrap{max-width:1240px;margin:0 auto}
+.band{padding:clamp(28px,4vw,64px) max(5vw,16px)}
+nav{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;align-items:center;gap:20px;flex-wrap:wrap;padding:12px max(5vw,16px)}
+.brand{display:flex;align-items:center;gap:10px;font:700 22px "Barlow Semi Condensed",sans-serif;color:var(--ink);text-decoration:none;margin-right:auto}
+nav .links{display:flex;gap:18px;flex-wrap:wrap}
+nav .links a{color:var(--ink);text-decoration:none;font-size:15px;padding:10px 0}
+nav .links a:hover{color:var(--mag)}
+.hero{padding-bottom:0}
+.hero .lead{font-size:18px;color:var(--mute);max-width:62ch;margin-top:16px}
+.hero .top{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:32px;align-items:end}
+.btn{display:inline-flex;align-items:center;min-height:44px;padding:0 18px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:600 15px Inter,sans-serif;cursor:pointer;text-decoration:none}
+.btn.primary{background:var(--mag);border-color:var(--mag);color:#fff}
+.btn:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.ctas{display:flex;gap:12px;flex-wrap:wrap;justify-content:flex-end}
+/* the iPad */
+.ipad{margin-top:28px;background:#11171c;border-radius:34px;padding:18px;box-shadow:0 1px 0 #2b343c inset,0 24px 60px -30px rgba(0,0,0,.55)}
+.screen{background:#0b1620;border-radius:18px;overflow:hidden;color:#e4edf3;display:grid;grid-template-rows:auto 1fr}
+.sbar{display:flex;gap:14px;align-items:center;padding:8px 16px;font:500 13px Inter,sans-serif;color:#9fb3c2;border-bottom:1px solid #1d2c38;flex-wrap:wrap}
+.sbar b{color:#e4edf3;font-weight:600}
+.sbar .alert{margin-left:auto;color:#fff;background:#d4322c;border-radius:6px;padding:3px 10px;font-weight:600}
+.efb{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);min-height:560px}
+.fig{position:relative;min-height:340px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.side{border-left:1px solid #1d2c38;padding:16px;display:flex;flex-direction:column;gap:14px}
+.card{background:#102231;border:1px solid #1f3447;border-radius:10px;padding:12px 14px}
+.card .k{font-size:13px;color:#9fb3c2}
+.card .v{font-size:15px}
+.ctl{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.ctl label{font-size:13px;color:#9fb3c2}
+select{font:16px Inter,sans-serif;min-height:44px;border-radius:8px;border:1px solid #2c4559;background:#0b1620;color:#e4edf3;padding:0 10px}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 12px;border-radius:18px;border:1px solid #2c4559;background:#0b1620;color:#9fb3c2;font:500 13px Inter,sans-serif;cursor:pointer}
+.chip[aria-pressed=true]{background:#13324c;border-color:#5aa2e6;color:#e4edf3}
+.chip i{width:8px;height:8px;border-radius:50%;background:currentColor;display:block}
+.opt{border:1px solid #1f3447;border-radius:10px;padding:12px 14px;display:grid;gap:8px;background:#0e1d2a}
+.opt.best{border-color:#ff5cb4;box-shadow:0 0 0 1px #ff5cb4 inset}
+.opt .row{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.opt .ap{font:600 20px "Barlow Semi Condensed",sans-serif}
+.opt .tot{margin-left:auto;font:700 30px "Barlow Semi Condensed",sans-serif;white-space:nowrap}
+.opt .tot small{font:500 13px Inter,sans-serif;color:#9fb3c2}
+.tag{font:600 12px Inter,sans-serif;background:#ff5cb4;color:#2a0718;border-radius:5px;padding:2px 8px}
+.bar{position:relative;display:flex;height:14px;border-radius:4px;overflow:hidden;background:#15283a}
+.bar span{display:block;height:100%}
+.bar .target{position:absolute;top:-3px;bottom:-3px;width:2px;background:#fff}
+.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;color:#9fb3c2}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.why{font-size:14px;color:#c9d6df}
+.note{font-size:13px;color:var(--mute);margin-top:10px}
+/* sections */
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;margin-top:28px}
+.stat b{display:block;font:700 clamp(38px,5vw,56px)/1 "Barlow Semi Condensed",sans-serif;color:var(--blue)}
+.stat p{color:var(--mute);margin-top:8px}
+.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:40px;align-items:start}
+.flow{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr);gap:14px;align-items:center;margin-top:28px}
+.col{display:grid;gap:10px}
+.src{border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:var(--panel)}
+.src b{display:block;font-size:15px}
+.src span{font-size:13px;color:var(--mute)}
+.engine{border-radius:12px;padding:18px;background:var(--blue);color:#fff}
+.engine b{font:600 24px "Barlow Semi Condensed",sans-serif;display:block;margin-bottom:6px}
+.arrow{font:600 28px "Barlow Semi Condensed",sans-serif;color:var(--mag)}
+.blueband{background:var(--blue-f)}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px;margin-top:24px}
+.three h3{margin-bottom:8px}
+.three p{color:var(--mute)}
+ul.lim{margin:20px 0 0;padding-left:20px;display:grid;gap:8px;max-width:75ch}
+footer{border-top:1px solid var(--line)}
+footer .wrap{display:flex;gap:20px;flex-wrap:wrap;justify-content:space-between;color:var(--mute);font-size:14px}
+@media(max-width:900px){.efb{grid-template-columns:minmax(0,1fr)}.side{border-left:0;border-top:1px solid #1d2c38}.fig{min-height:420px}.flow{grid-template-columns:minmax(0,1fr)}.arrow{transform:rotate(90deg);justify-self:center}.split{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:720px){.hero .top{grid-template-columns:minmax(0,1fr)}.ctas{justify-content:flex-start}.three,.stats{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.ipad{padding:8px;border-radius:20px}.screen{border-radius:14px}.fig{min-height:340px}nav .links{display:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<nav><div class="wrap">
+  <a class="brand" href="#top" aria-label="LifeGuard home"><svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect x="10" y="2" width="8" height="24" rx="2" fill="#c0187a"/><rect x="2" y="10" width="24" height="8" rx="2" fill="#c0187a"/><path d="M6 21 L22 7" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg>LifeGuard</a>
+  <div class="links"><a href="#demo">Demo</a><a href="#problem">Problem</a><a href="#how">How it works</a><a href="#users">Who it is for</a><a href="#limits">Limits</a></div>
+</div></nav>
+
+<header class="band hero" id="top"><div class="wrap">
+  <div class="top">
+    <div>
+      <h1>The nearest runway is not always the fastest way to a cath lab</h1>
+      <p class="lead">When a passenger collapses mid-flight, dispatch gives the captain two or three diversion airports. LifeGuard adds what happens after touchdown: which hospital can treat this condition right now, how long the ground or helicopter transfer takes, and whether the airport is congested. One ranked answer on the cockpit iPad.</p>
+    </div>
+    <div class="ctas"><button class="btn primary" id="replay" type="button">Replay the scenario</button><a class="btn" href="#how">How it works</a></div>
+  </div>
+
+  <div class="ipad" id="demo" aria-label="LifeGuard on the electronic flight bag, mock demo">
+    <div class="screen">
+      <div class="sbar"><b>LifeGuard</b><span>LGD214 · A321neo · FL350 → descending</span><span id="clock">21:42Z</span><span class="alert" id="alertBadge">Medical: seat 23C</span></div>
+      <div class="efb">
+        <div class="fig" id="mapBox"><svg id="map" role="img" aria-label="Chart of the Portuguese coast with the flight, diversion airports, hospitals and air-ambulance ranges"></svg></div>
+        <div class="side">
+          <div class="card"><div class="k">Cabin crew · 21:41Z</div><div class="v" id="patient">Male, 58. Crushing chest pain, sweating. Ground medical advice: suspected heart attack (STEMI).</div></div>
+          <div class="card"><div class="k">Dispatch · nearest suitable airports</div><div class="v" id="dispatch">LPPT Lisbon · LPFR Faro</div></div>
+          <div class="ctl"><label for="cond">Patient condition</label><select id="cond"><option value="stemi">Heart attack (STEMI)</option><option value="stroke">Stroke</option><option value="trauma">Major trauma</option></select></div>
+          <div class="chips" role="group" aria-label="Data sources">
+            <button class="chip" type="button" data-src="status" aria-pressed="true"><i></i>Airport status</button>
+            <button class="chip" type="button" data-src="caps" aria-pressed="true"><i></i>Hospital capabilities</button>
+            <button class="chip" type="button" data-src="hems" aria-pressed="true"><i></i>Air-ambulance range</button>
+          </div>
+          <div id="opts" style="display:grid;gap:10px"></div>
+          <div class="legend"><span><i style="background:#5aa2e6"></i>Flight</span><span><i style="background:#f2b84b"></i>Holding</span><span><i style="background:#9ee2c4"></i>Transfer</span><span><i style="background:#fff;width:2px"></i>Treatment target</span></div>
+          <p class="why" id="why"></p>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="note">Mock scenario: flight, patient, hospital names, capabilities and timings are illustrative. Airport positions are real. Switch a data source off to see the decision without it.</p>
+</div></header>
+
+<section class="band" id="problem"><div class="wrap">
+  <h2>Medical diversions are decided with half the picture</h2>
+  <p class="lead" style="color:var(--mute);max-width:70ch;margin-top:12px">Today the choice is driven by distance, runway and airline handling. Whether the city behind the runway has a 24/7 cath lab, a stroke unit or a trauma centre, and how long it takes to get there, is phoned in ad hoc or not known at all.</p>
+  <div class="stats">
+    <div class="stat"><b>1 in 604</b><p>flights has an in-flight medical emergency (Peterson et al., NEJM 2013).</p></div>
+    <div class="stat"><b>7.3%</b><p>of those emergencies end in a diversion (same study, 11,920 cases).</p></div>
+    <div class="stat"><b>120 min</b><p>European target from heart-attack diagnosis to opening the artery (ESC STEMI guideline).</p></div>
+  </div>
+</div></section>
+
+<section class="band blueband" id="how"><div class="wrap">
+  <div class="split">
+    <div>
+      <h2>Four data sources, one ranked answer</h2>
+      <p style="color:var(--mute);margin-top:12px">For each diversion airport LifeGuard estimates time to definitive care: flight and approach, expected holding, disembarking, then the ground or helicopter transfer to the nearest hospital that can treat this condition now. Hospitals without the capability are skipped, not just ranked lower.</p>
+    </div>
+    <div class="flow">
+      <div class="col">
+        <div class="src"><b>Aircraft position</b><span>Live ADS-B (adsb.fi, adsb.lol)</span></div>
+        <div class="src"><b>Airport status</b><span>Holding and go-around surges detected from ADS-B, checked against Copernicus Sentinel imagery</span></div>
+        <div class="src"><b>Hospitals</b><span>OpenStreetMap facilities with speciality, emergency department, helipad</span></div>
+        <div class="src"><b>Air ambulances</b><span>Bases and operating radius</span></div>
+      </div>
+      <div class="arrow" aria-hidden="true">→</div>
+      <div class="engine"><b>LifeGuard engine</b>Time to treatment per airport, filtered by capability, with every input shown as evidence</div>
+      <div class="arrow" aria-hidden="true">→</div>
+      <div class="col">
+        <div class="src"><b>Captain's iPad</b><span>Ranked airports, hospital, transfer mode</span></div>
+        <div class="src"><b>Airline operations</b><span>Same view, to pre-alert handling and ambulance</span></div>
+        <div class="src"><b>Agents and tools</b><span>REST, MCP and webhook API</span></div>
+      </div>
+    </div>
+  </div>
+</div></section>
+
+<section class="band" id="users"><div class="wrap">
+  <h2>Who it is for</h2>
+  <div class="three">
+    <div><h3>Captains</h3><p>A second opinion in the flight bag during the busiest minutes of the flight: where to land, why, and how long until treatment.</p></div>
+    <div><h3>Operations control</h3><p>Dispatchers see the same ranking and can pre-alert the hospital and order the ambulance or helicopter to the right airport.</p></div>
+    <div><h3>Ground medical advisors</h3><p>The doctor on the phone sees which receiving hospitals can actually take the patient they are assessing.</p></div>
+  </div>
+  <p style="margin-top:28px;color:var(--mute);max-width:75ch">LifeGuard runs on our security event layer built at this hackathon: live ADS-B ingest, airport disruption detection with Copernicus evidence, a facilities dataset of hospitals, police and fire stations, and live aircraft and vessel positions, served over REST, MCP and webhooks.</p>
+</div></section>
+
+<section class="band blueband" id="limits"><div class="wrap">
+  <h2>What it is not</h2>
+  <ul class="lim">
+    <li>Decision support, not medical advice or a clearance: the captain and ground medical advice decide.</li>
+    <li>Hospital capabilities from open data must be confirmed by the hospitals before real use; this demo's capabilities are illustrative.</li>
+    <li>Air-ambulance availability depends on weather, daylight and crew; the range ring is an upper bound.</li>
+    <li>Holding estimates come from live traffic patterns and can lag sudden changes by about a minute.</li>
+  </ul>
+  <div style="margin-top:28px"><a class="btn primary" href="#demo">Back to the demo</a></div>
+</div></section>
+
+<footer class="band"><div class="wrap"><span>LifeGuard · CASSINI Hackathon Prague, 27–29 Nov 2026</span><span>Space data for safer skies</span></div></footer>
+
+<script>
+{
+const AP=[{id:'LPPT',name:'Lisbon',lat:38.7813,lon:-9.1359,hold:22,holdNote:'Live traffic shows 3.1× the normal holding at LPPT'},{id:'LPFR',name:'Faro',lat:37.0144,lon:-7.9659,hold:0,holdNote:'No unusual holding at LPFR'}];
+const HOSP=[{n:'Lisbon University Hospital',lat:38.749,lon:-9.160,caps:['stemi','stroke','trauma']},{n:'Lisbon West Heart Centre',lat:38.712,lon:-9.255,caps:['stemi']},{n:'Setúbal General Hospital',lat:38.530,lon:-8.880,caps:[],note:'cath lab open 08–20 only'},{n:'Faro Regional Hospital',lat:37.023,lon:-7.928,caps:['stemi']}];
+const HEMS=[{n:'Air ambulance Lisbon',lat:38.749,lon:-9.160,r:130},{n:'Air ambulance Loulé',lat:37.140,lon:-8.020,r:130}];
+const TRACK=[[40.25,-9.98],[39.30,-9.82],[38.15,-9.55]],PLAN=[[38.15,-9.55],[37.30,-9.30],[36.70,-9.12]];
+const COAST=[[42.1,-8.9],[41.87,-8.87],[41.4,-8.78],[41.18,-8.68],[40.95,-8.65],[40.64,-8.75],[40.15,-8.87],[39.75,-9.03],[39.6,-9.07],[39.36,-9.4],[39.1,-9.38],[38.78,-9.5],[38.69,-9.42],[38.68,-9.24],[38.72,-9.12],[38.9,-8.98],[38.74,-8.96],[38.66,-9.08],[38.62,-9.2],[38.41,-9.21],[38.48,-8.95],[38.44,-8.8],[38.3,-8.78],[37.95,-8.87],[37.7,-8.8],[37.4,-8.82],[37.02,-8.99],[37.08,-8.67],[37.1,-8.25],[37.0,-7.95],[37.12,-7.62],[37.17,-7.4],[36.9,-6.9],[36.6,-6.3],[42.1,-6.3]];
+const NAMES={stemi:'heart attack',stroke:'stroke',trauma:'major trauma'},TARGET={stemi:120,stroke:120,trauma:60};
+const st={cond:'stemi',status:true,caps:true,hems:true,t:1};
+const km=(a,b)=>{const dy=(a[0]-b[0])*111.2,dx=(a[1]-b[1])*111.2*Math.cos((a[0]+b[0])/2*Math.PI/180);return Math.hypot(dx,dy)};
+const lerp=(p,q,f)=>[p[0]+(q[0]-p[0])*f,p[1]+(q[1]-p[1])*f];
+const along=(pts,f)=>{const L=[];let T=0;for(let i=1;i<pts.length;i++){L.push(km(pts[i-1],pts[i]));T+=L[i-1]}let d=f*T;for(let i=1;i<pts.length;i++){if(d<=L[i-1])return lerp(pts[i-1],pts[i],d/L[i-1]);d-=L[i-1]}return pts[pts.length-1]};
+const plane=()=>along(TRACK,st.t);
+function evaluate(){
+  const P=plane();
+  return AP.map(a=>{
+    const dist=km(P,[a.lat,a.lon]);
+    const flight=Math.round(dist/10.8+8);
+    const hold=st.status?a.hold:0;
+    let pool=HOSP.filter(h=>!st.caps||h.caps.includes(st.cond));
+    if(!pool.length)pool=[];
+    let best=null;
+    for(const h of pool){
+      const g=km([a.lat,a.lon],[h.lat,h.lon]);
+      const ground=Math.round(g*1.3/0.75+6);
+      let mode='ambulance',tr=ground;
+      if(st.hems){for(const b of HEMS){const d1=km([b.lat,b.lon],[a.lat,a.lon]);if(d1<=b.r){const heli=Math.round(10+d1/3.7+g/3.7+4);if(heli<tr){tr=heli;mode='helicopter'}}}}
+      if(!best||tr<best.tr)best={h,tr,mode,g};
+    }
+    const total=best?flight+hold+5+best.tr:null;
+    return {a,dist,flight,hold,best,total};
+  });
+}
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function renderOpts(){
+  const R=evaluate(),ok=R.filter(r=>r.total!=null),win=ok.length?ok.reduce((m,r)=>r.total<m.total?r:m):null,tgt=TARGET[st.cond],max=Math.max(tgt+20,...ok.map(r=>r.total));
+  document.getElementById('opts').innerHTML=R.map(r=>{
+    const isBest=win&&r===win;
+    if(!r.best)return `<div class="opt"><div class="row"><span class="ap">${r.a.id} ${esc(r.a.name)}</span><span class="tot">–</span></div><div class="why">No hospital in reach can treat ${NAMES[st.cond]}.</div></div>`;
+    const w=v=>(v/max*100).toFixed(1)+'%';
+    return `<div class="opt${isBest?' best':''}"><div class="row"><span class="ap">${r.a.id} ${esc(r.a.name)}</span>${isBest?'<span class="tag">Recommended</span>':''}<span class="tot">${r.total}<small> min to care</small></span></div>
+      <div class="bar" aria-hidden="true"><span style="width:${w(r.flight+5)};background:#5aa2e6"></span><span style="width:${w(r.hold)};background:#f2b84b"></span><span style="width:${w(r.best.tr)};background:#9ee2c4"></span><i class="target" style="left:${w(tgt)}"></i></div>
+      <div class="k" style="font-size:13px;color:#9fb3c2">${Math.round(r.dist)} km · flight ${r.flight} min${r.hold?` · holding ${r.hold} min`:''} · ${r.best.mode} ${r.best.tr} min to ${esc(r.best.h.n)}${st.caps?'':' (capability not checked)'}</div></div>`;
+  }).join('');
+  const lis=R[0],far=R[1];
+  let why='';
+  if(win){
+    const other=R.find(r=>r!==win&&r.total!=null);
+    why=`Divert to ${win.a.id}: ${NAMES[st.cond]} care in about ${win.total} min`+(other?`, ${other.total-win.total} min sooner than ${other.a.id}.`:'.');
+    if(win.a.id==='LPFR'&&st.status)why+=' Lisbon is closer, but the live holding there costs more than the extra flying.';
+    if(!st.status)why+=' Airport status is off: holding is not counted.';
+    if(!st.caps)why+=' Capabilities are off: the nearest hospital may not treat this condition.';
+    if(win.total>tgt)why+=` Above the ${tgt} min target: pre-alert the receiving team now.`;
+  }
+  document.getElementById('why').textContent=why;
+  return {R,win};
+}
+const svg=document.getElementById('map');
+function draw(){
+  const {R,win}=renderOpts();
+  const W=svg.clientWidth,H=svg.clientHeight;if(!W||!H)return;
+  const lon0=-10.6,lon1=-7.2,lat0=36.55,lat1=40.35,c=Math.cos(38.4*Math.PI/180);
+  const s=Math.min(W/((lon1-lon0)*c),H/(lat1-lat0)),ox=(W-(lon1-lon0)*c*s)/2,oy=(H-(lat1-lat0)*s)/2;
+  const X=lon=>ox+(lon-lon0)*c*s,Y=lat=>oy+(lat1-lat)*s,pt=p=>`${X(p[1]).toFixed(1)},${Y(p[0]).toFixed(1)}`,rpx=k=>k/111.2*s;
+  const P=plane(),narrow=W<520;
+  let o=`<rect width="${W}" height="${H}" fill="#0f2a3f"/>`;
+  for(let g=37;g<=40;g++)o+=`<line x1="0" x2="${W}" y1="${Y(g)}" y2="${Y(g)}" stroke="#1b3a52" stroke-width="1"/><text x="6" y="${Y(g)-4}" fill="#5f7e94" font-size="12">${g}°N</text>`;
+  o+=`<polygon points="${COAST.map(pt).join(' ')}" fill="#1c2b33" stroke="#3d5566" stroke-width="1.2"/>`;
+  if(st.hems)for(const b of HEMS)o+=`<circle cx="${X(b.lon)}" cy="${Y(b.lat)}" r="${rpx(b.r)}" fill="#5aa2e6" fill-opacity=".06" stroke="#5aa2e6" stroke-opacity=".7" stroke-dasharray="6 5"/><circle cx="${X(b.lon)}" cy="${Y(b.lat)}" r="4" fill="#5aa2e6"/>`;
+  const route=[...TRACK.slice(0,-1).filter((_,i,a)=>true),P];
+  o+=`<polyline points="${PLAN.map(pt).join(' ')}" fill="none" stroke="#c9d6df" stroke-opacity=".45" stroke-width="2" stroke-dasharray="3 6"/>`;
+  o+=`<polyline points="${TRACK.map(pt).join(' ')}" fill="none" stroke="#c9d6df" stroke-width="2.4"/>`;
+  if(st.hems){const full=[...TRACK,...PLAN.slice(1)];for(const b of HEMS){let prev=null;for(let i=0;i<=400;i++){const q=along(full,i/400),inR=km(q,[b.lat,b.lon])<=b.r;if(prev===false&&inR){o+=`<g transform="translate(${X(q[1])},${Y(q[0])})"><path d="M-7,-7L7,7M7,-7L-7,7" stroke="#fff" stroke-width="2.6"/></g>`;break}prev=inR}}}
+  if(win){const a=win.a,h=win.best.h;o+=`<path d="M${pt(P)} L${X(a.lon)},${Y(a.lat)}" stroke="#ff5cb4" stroke-width="3.2" fill="none"/><path d="M${X(a.lon)},${Y(a.lat)} L${X(h.lon)},${Y(h.lat)}" stroke="#ff5cb4" stroke-width="2" stroke-dasharray="2 4" fill="none"/>`}
+  for(const h of HOSP){const good=h.caps.includes(st.cond),x=X(h.lon),y=Y(h.lat);o+=`<g transform="translate(${x},${y})" opacity="${good||!st.caps?1:.45}"><rect x="-7" y="-7" width="14" height="14" rx="3" fill="${good?'#e4edf3':'#4b5f6e'}"/><path d="M0,-4.5V4.5M-4.5,0H4.5" stroke="${good?'#c0187a':'#1c2b33'}" stroke-width="2.4"/></g>`}
+  for(const r of R){const a=r.a,x=X(a.lon),y=Y(a.lat),best=win&&r===win;o+=`<circle cx="${x}" cy="${y}" r="9" fill="#0b1620" stroke="${best?'#ff5cb4':'#e4edf3'}" stroke-width="2.4"/><rect x="${x-6}" y="${y-1.5}" width="12" height="3" fill="${best?'#ff5cb4':'#e4edf3'}" transform="rotate(-35 ${x} ${y})"/><text x="${x+14}" y="${y+5}" fill="#e4edf3" font-size="14" font-weight="600" paint-order="stroke" stroke="#0f2a3f" stroke-width="4">${a.id}${narrow?'':' '+a.name}</text>`}
+  const hd=Math.atan2(X(PLAN[1][1])-X(P[1]),-(Y(PLAN[1][0])-Y(P[0])))*180/Math.PI;
+  o+=`<g transform="translate(${X(P[1])},${Y(P[0])}) rotate(${hd.toFixed(1)})"><path d="M0,-13 L2.4,-4 L12,2 L12,4.5 L2.4,1.5 L2,9 L5,11.5 L5,13 L0,11.5 L-5,13 L-5,11.5 L-2,9 L-2.4,1.5 L-12,4.5 L-12,2 L-2.4,-4 Z" fill="#fff"/></g>`;
+  o+=`<text x="${X(P[1])-14}" y="${Y(P[0])+30}" fill="#fff" font-size="13" text-anchor="end" paint-order="stroke" stroke="#0f2a3f" stroke-width="4">LGD214</text>`;
+  if(!narrow&&st.hems)o+=`<text x="${W-10}" y="${H-12}" fill="#9fb3c2" font-size="12" text-anchor="end">Dashed rings: air-ambulance range · ✕ route enters range</text>`;
+  svg.innerHTML=o;
+}
+const ro=new ResizeObserver(draw);ro.observe(svg);
+document.getElementById('cond').addEventListener('change',e=>{st.cond=e.target.value;draw()});
+document.querySelectorAll('.chip').forEach(b=>b.addEventListener('click',()=>{const k=b.dataset.src;st[k]=!st[k];b.setAttribute('aria-pressed',String(st[k]));draw()}));
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let raf=0;
+document.getElementById('replay').addEventListener('click',()=>{
+  document.getElementById('demo').scrollIntoView({behavior:reduce?'auto':'smooth',block:'start'});
+  if(reduce){st.t=1;draw();return}
+  cancelAnimationFrame(raf);const t0=performance.now(),dur=6000,badge=document.getElementById('alertBadge');badge.style.visibility='hidden';
+  const step=now=>{const f=Math.min(1,(now-t0)/dur);st.t=.15+.85*f;draw();document.getElementById('clock').textContent='21:'+String(30+Math.round(11*f)).padStart(2,'0')+'Z';if(f<1)raf=requestAnimationFrame(step);else badge.style.visibility='visible'};
+  raf=requestAnimationFrame(step);
+});
+draw();
+}
+</script>
+</body>
+</html>

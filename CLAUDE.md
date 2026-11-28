@@ -233,6 +233,31 @@ Business ask: the platform holds emergency-service facilities with their special
 - **Alerts app:** the event detail shows a "Nearby responders" panel, and the board map has a toggleable facilities layer. Both use only the public API.
 - **Limits:** OSM completeness varies by country. Only about 10% of Czech hospitals (31 of 303) tag specialities; the rest are inferred from names and labelled `inferred_from_name`. There is no capacity or live availability data, and this is not an official registry.
 
+### 4.7 Live positions: aircraft and vessels (approved 28 Nov)
+Business ask: the board draws the real aircraft and ships behind each site's counts. Additive: events and the event schema are unchanged.
+- **REST** (under `X-API-Key`; latest position per object, newest first; at most 2000 items):
+  | Method | Path | Returns |
+  |---|---|---|
+  | GET | `/v1/live/aircraft?airfield=&bbox=&max_age_s=120` | `{generated_at, items: [{icao24, callsign, registration, type_code, point: [lon, lat], alt_ft, gs_kt, track_deg, vrate_fpm, on_ground, squawk, seen_at, airfield, watchlisted, source}]}` |
+  | GET | `/v1/live/vessels?port=&bbox=&max_age_s=600` | `{generated_at, items: [{mmsi, imo, name, point: [lon, lat], sog_kn, cog_deg, heading, nav_status, ship_type, destination, seen_at, port, watchlisted, risk, source}]}` |
+  - Aircraft come from the live ADS-B poll (inside the polled radius of monitored airfields). `airfield` is the nearest monitored airfield whose radius contains the point.
+  - Vessels come from the live Digitraffic AIS feed (its whole coverage, filtered by `port` zone or `bbox`). `port` is the monitored port zone containing the point, else null.
+  - `watchlisted` and `risk` (`sanction | shadow_fleet | null`) come from the existing aircraft and vessel watchlists.
+  - Unknown values are null. `max_age_s` is capped at 3600.
+- **Alerts app:** the board gains "Flights" and "Ships" toggle layers, drawn through a same-origin proxy (public API only):
+  - markers rotated by track or course; watchlisted objects in red;
+  - aircraft below 8,000 ft in amber;
+  - a popup with callsign or name, altitude or speed, and the destination;
+  - a refresh about every 15 s.
+- **Second AIS source for Portugal (approved 28 Nov):** AISStream.io (free live AIS over a websocket, global terrestrial coverage). It needs the env var `AISSTREAM_API_KEY`; without the key the source is off and nothing changes.
+  - It subscribes to bounding boxes around the monitored ports outside the Digitraffic area.
+  - It writes into the same vessel-state and static Parquet in `data/vessels/`, with a `source` column (`digitraffic | aisstream`).
+  - It appears as a feed `aisstream` in `/v1/status`.
+  - The port catalog gains Portuguese ports: PTLIS Lisbon, PTLEI Leixões, PTSIN Sines, PTSET Setúbal, PTFAO Faro.
+  - `watchlist_vessel` and `/v1/live/vessels` cover these ports with no further change.
+  - Limit: AISStream coverage is community-receiver based and has gaps offshore.
+- **Limits:** positions are only as fresh as the last poll (about 60 s); aircraft are only seen inside the polled radius of monitored airfields; there is no track history in this API.
+
 ## 5. Plan and task board
 Approved 28 Nov.
 
@@ -276,6 +301,10 @@ Approved 28 Nov.
 | T28b | Background ring fetch for sites added at runtime | T28 | [T28](specs/T28-facilities-data.md) | approved | §4.6 |
 | T29 | Facilities exposure: REST `/v1/facilities*`, `/v1/events/{id}/context`, MCP `find_facilities` + `get_event_context`, explain "Nearby responders", A2A skill + text | T28 | [T29](specs/T29-facilities-api.md) | approved | §4.6; waits on T28 code |
 | T30 | Alerts app: "Nearby responders" panel, board facilities layer | T29 | [T30](specs/T30-facilities-ui.md) | implemented | §4.6; spec approved after 2 rounds. Alerts pytest 134 passed, 1 skipped; node 33 passed (fake layer). Browser check vs real layer pending T29 |
+| T31 | Live positions REST: `/v1/live/aircraft`, `/v1/live/vessels` (latest per object, watchlist flags) | – | [T31](specs/T31-live-positions-api.md) | done | §4.7 |
+| T32 | Alerts board "Flights" + "Ships" layers via same-origin proxy | T31 | [T32](specs/T32-live-positions-board.md) | done | §4.7 |
+| T33 | AISStream.io ingest (websocket, PT port boxes) → shared vessel Parquet; PT ports in catalog; `aisstream` feed in status | – | [T33](specs/T33-aisstream-ingest.md) | done | §4.7 |
+| T34 | LifeGuard landing page with mocked diversion demo (`landing/index.html`) | – | – | done | User pivot 28 Nov: pitch landing + mock EFB demo (heart attack, LPPT vs LPFR, hospital capability, HEMS range, airport holding). Orchestrator-written (pitch asset, not layer code; no spec round, user time pressure). Headless check desktop + 400 px: 0 JS errors, no overflow |
 
 ## 6. Repo map
 - [CLAUDE.md](CLAUDE.md): project context, Contract, current state, task board.
