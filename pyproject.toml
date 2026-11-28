@@ -18,6 +18,7 @@ dependencies = [
 
 [dependency-groups]
 dev = ["pytest>=8.3", "pytest-asyncio>=0.24", "respx>=0.21"]   # respx mocks httpx; httpx's TestClient needs no extra package
+pitch = ["matplotlib>=3.8"]   # scripts/pitch_chart.py PNG only
 
 [build-system]
 requires = ["hatchling"]
