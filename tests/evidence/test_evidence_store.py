@@ -105,7 +105,7 @@ def test_idempotent_put(store):
         (b"", EvidenceKind.coverage, "json", {}, ValueError),
         (b'{"a":1}', EvidenceKind.coverage, "json", {"_max": 5}, ValueError),
         (PNG, EvidenceKind.track, "png", {}, ValueError),
-        (b"{}", EvidenceKind.image_chip, "json", {}, ValueError),
+        (b"{}", EvidenceKind.track, "json", {}, ValueError),
         (b"{}", EvidenceKind.coverage, "txt", {}, ValueError),
         (b"{}", EvidenceKind.coverage, "json", {"captured_at": datetime(2026, 1, 1)}, ValidationError),
         (b"{}", EvidenceKind.coverage, "json", {"evidence_id": "bad id"}, ValidationError),

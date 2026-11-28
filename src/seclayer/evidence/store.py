@@ -27,7 +27,7 @@ EXT_MEDIA_TYPES: dict[str, str] = {
 }
 ALLOWED_EXT_BY_KIND: dict[EvidenceKind, frozenset[str]] = {
     EvidenceKind.track: frozenset({"geojson"}),
-    EvidenceKind.image_chip: frozenset({"png"}),
+    EvidenceKind.image_chip: frozenset({"png", "json"}),
     EvidenceKind.watchlist_hit: frozenset({"json", "geojson"}),
     EvidenceKind.gnss_quality: frozenset({"json", "geojson"}),
     EvidenceKind.coverage: frozenset({"json", "geojson"}),
