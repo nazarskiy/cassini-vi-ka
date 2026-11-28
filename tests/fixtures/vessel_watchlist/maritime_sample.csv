@@ -1,0 +1,23 @@
+type,caption,imo,risk,countries,flag,mmsi,id,url,datasets,aliases
+VESSEL,LIGHT MOON,,sanction,,,,ae-lt-4b28aec2925637dfe72b2f5130eb6d17eb6f7777,https://www.opensanctions.org/entities/ae-lt-4b28aec2925637dfe72b2f5130eb6d17eb6f7777,ae_local_terrorists,لايت مون
+VESSEL,Unica,,sanction,,,,be-fod-1466e18fc1e237298e4f20761990fd017d0a9f3e,https://www.opensanctions.org/entities/be-fod-1466e18fc1e237298e4f20761990fd017d0a9f3e,be_fod_sanctions,
+VESSEL,Mi Rim,IMO8713471,sanction,,,,ch-seco-34476,https://www.opensanctions.org/entities/ch-seco-34476,ch_seco_sanctions,
+VESSEL,Mi Rim,IMO8713471,sanction,,,,eu-oj-e3ed1471b6bb6c054d8b2bd5ca5609daa7f4bcc7,https://www.opensanctions.org/entities/eu-oj-e3ed1471b6bb6c054d8b2bd5ca5609daa7f4bcc7,eu_journal_sanctions,
+VESSEL,Petrel 1,IMO9009085,sanction,,,,eu-oj-ce7fa029a66dc454a46f20811a9d9343ac1e1dc4,https://www.opensanctions.org/entities/eu-oj-ce7fa029a66dc454a46f20811a9d9343ac1e1dc4,eu_journal_sanctions,Thae Pyong San
+VESSEL,Petrel 1,IMO9009085,sanction,,,445527000;515040000,un-1718-1ef773e5c192bb4c91b51a61e106e7c4d03aa652,https://www.opensanctions.org/entities/un-1718-1ef773e5c192bb4c91b51a61e106e7c4d03aa652,un_1718_vessels,Thae Pyong San
+VESSEL,Chong Chon Gang,IMO7937317,sanction,kp,kp,445114000;445117000,un-1718-04603a763ae5514e727bba04f30040c7dedc1836,https://www.opensanctions.org/entities/un-1718-04603a763ae5514e727bba04f30040c7dedc1836,un_1718_vessels,Tong Hung San
+VESSEL,LADY JASMINE,IMO1031537,mare.shadow;poi,cn;tg;tz,tz,677099900,imo-vsl-1031537,https://www.opensanctions.org/entities/imo-vsl-1031537,ua_war_sanctions,Rino;Sheng You 223;V223
+VESSEL,OCEAN FORTUNE 18,IMO1064493,mare.shadow;poi,bz;cn;tz,tz,677087400,imo-vsl-1064493,https://www.opensanctions.org/entities/imo-vsl-1064493,ua_war_sanctions,Zheng Xin You 18
+VESSEL,GEFEST,IMO9319882,mare.shadow;poi,ga;gw;kn;mh;pa;ru;sg,ru,273272850,imo-vsl-9319882,https://www.opensanctions.org/entities/imo-vsl-9319882,ua_war_sanctions,Aryabhata;Atalanta;Houston Star;Isis
+VESSEL,Blue Nouvelle,IMO8909575,sanction,kh;ki;kp,kh;ki;kp,445114000;445528000;515721000;529734000,un-1718-e66b680b23b3cf8d1c55b2b89d17bd3d7c29d908,https://www.opensanctions.org/entities/un-1718-e66b680b23b3cf8d1c55b2b89d17bd3d7c29d908,un_1718_vessels,Chong Bong;Greenlight
+VESSEL,Rival,IMO9117818,sanction,pa,pa,3708590000,ofac-50854,https://www.opensanctions.org/entities/ofac-50854,us_ofac_sdn;us_trade_csl,RIVAL
+VESSEL,Hornet,IMO9197844,sanction,sz,sz,6987100,ofac-51071,https://www.opensanctions.org/entities/ofac-51071,us_ofac_sdn;us_trade_csl,HORNET
+VESSEL,SIRAYA WISDOM,IMO9403841,mare.detained,pa,pa,,abuja-mou-det-094320324411c3158780fc172d24b2cb2c502af9,https://www.opensanctions.org/entities/abuja-mou-det-094320324411c3158780fc172d24b2cb2c502af9,abuja_mou_detention,
+VESSEL,NILA,IMO8230314,reg.warn,tg,tg,,par-mou-vessel-1150823815,https://www.opensanctions.org/entities/par-mou-vessel-1150823815,paris_mou_banned,
+VESSEL,OLYMPIA,IMO1006960,poi,ky,ky,319766000,imo-vsl-1006960,https://www.opensanctions.org/entities/imo-vsl-1006960,ua_war_sanctions,
+ORGANIZATION,Moonlight Shipmanagement L.L.C – FZ,IMO0011359,sanction,ae,,,eu-fsf-eu-13087-34,https://www.opensanctions.org/entities/eu-fsf-eu-13087-34,eu_fsf,Avebury Hajókezelő Vámszabadterületi Kft.;Avebury Shipmanagement L.L.C – FZ;Moonlight Hajókezelő Vámszabadterületi Kft.;افيبوري شيبمانجمينت ش.ذ.م.م-منطقة حرة;مونلايت لادارة السفن ش.ذ.م.م-منطقة
+ORGANIZATION,Prominent Shipmanagement Ltd,IMO6378969,sanction,hk,,,eu-fsf-eu-13103-4,https://www.opensanctions.org/entities/eu-fsf-eu-13103-4,eu_fsf,Prominent Shipmanagement Zrt.
+VESSEL,LADY JASMINE,IMO1031537,sanction,,,,eu-sancmap-2e320ac7c233134606845c8bf756f2f184422013,https://www.opensanctions.org/entities/eu-sancmap-2e320ac7c233134606845c8bf756f2f184422013,eu_sanctions_map,
+VESSEL,Mi Rim,IMO8713471,sanction,kp,kp,445043000;445716000,un-1718-0d84d3afd5e5b690a952729ef9ded6c7dd2eb965,https://www.opensanctions.org/entities/un-1718-0d84d3afd5e5b690a952729ef9ded6c7dd2eb965,un_1718_vessels,
+VESSEL,LADY JASMINE,IMO1031537,sanction,,,,eu-oj-21b123e9cc89893c0d9d40241c34e6e03cd4f623,https://www.opensanctions.org/entities/eu-oj-21b123e9cc89893c0d9d40241c34e6e03cd4f623,eu_journal_sanctions,
+VESSEL,OCEAN FORTUNE 18,IMO1064493,sanction,,,,eu-oj-d809e7fe876ea6f3cc97c5cb3a6c7177358b7bc6,https://www.opensanctions.org/entities/eu-oj-d809e7fe876ea6f3cc97c5cb3a6c7177358b7bc6,eu_journal_sanctions,

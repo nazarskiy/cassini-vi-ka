@@ -130,6 +130,48 @@ On top of it, build a **watchlist-alerts app** that uses only the layer's public
 - **Push delivery:** at-least-once, and receivers dedupe on `event.id`. The push carries the customer's token (A2A push-notification auth). Watches live in memory and are lost on restart.
 - **Demo customer agent:** a separate, scripted process that uses only A2A (Agent Card + `/a2a`).
 
+### 4.5 Live sites (airports + seaports) and maritime domain (approved 28 Nov)
+Business ask: monitor different ports and airports in real time; the monitored set changes at runtime.
+- **Additive.** Every v0 event stays valid. Old Parquet files without the new columns still read (missing columns = null).
+- **Schema v1 changes (§4.2):**
+  - `domain`: `"air" | "maritime"`.
+  - `type`: add `watchlist_vessel` (maritime). Reserved for later: `port_disruption`, `ais_gap`.
+  - `subject.kind`: add `vessel` and `port`.
+  - New optional `subject` fields, null for air events: `mmsi` (9-digit string), `imo` (7-digit string, no "IMO" prefix), `name` (vessel name), `flag` (ISO 3166-1 alpha-2, uppercase), `port` (site id: 5-char UN/LOCODE, e.g. `FIHEL`).
+- **EventFilter (§4.3):** add `domain[]`, `port[]`, `mmsi[]`, `imo[]`. They apply to REST, webhooks, MCP `query_events` and A2A.
+- **Site registry:** the monitored airfields and ports. Persisted in `data/sites.json`; the layer process is the only writer. On first start it is seeded with the 7 current airfields plus the seed ports. Changes take effect on the next poll cycle, with no restart.
+  - Airfield `{icao, name, point, h3, radius_nm (default 40), added_at, source: seed|catalog|custom}`.
+  - Port `{locode, name, point, h3, radius_nm (default 12), added_at, source}`.
+  - Airfield catalog: European large and medium airports with an ICAO code, from OurAirports (public domain), bundled as a CSV.
+  - Port catalog: a curated list of ports inside AIS coverage (Finland, Estonia, Åland, Stockholm).
+  - Caps: 25 airfields (adsb.fi allows about 1 request per second) and 50 ports.
+- **REST additions** (all under `X-API-Key`):
+  | Method | Path | Returns |
+  |---|---|---|
+  | GET | `/v1/airfields` | monitored airfields from the registry (the shape gains `radius_nm`, `added_at`, `source`) |
+  | POST | `/v1/airfields` | body `{icao}` (from the catalog) or `{icao, name, point, radius_nm?}` (custom) → 201 Airfield; 409 if already monitored; 404 if not in the catalog and no point was given; 422 when the cap is reached |
+  | DELETE | `/v1/airfields/{icao}` | 204: polling stops on the next cycle; events and data are kept |
+  | GET | `/v1/airfields/catalog?q=&country=&limit=` | catalog search `[{icao, name, country, point}]` |
+  | GET · POST · DELETE | `/v1/ports`, `/v1/ports/{locode}`, `/v1/ports/catalog` | same pattern as airfields |
+  | GET | `/v1/status` | live snapshot, see below |
+- **`/v1/status`** returns `{generated_at, feeds:[{name, domain, last_ok_at, last_error}], airfields:[{icao, name, last_poll_at, aircraft_now, movements_last_hour, expected_movements, ratio, baseline_status: ok|no_baseline, events_24h}], ports:[{locode, name, last_poll_at, vessels_now, underway, at_anchor, moored, watchlisted_now:[{mmsi, name, risk}], events_24h}]}`.
+- **MCP:** add read-only `get_status` (same content as `/v1/status`). Sites are edited only through REST.
+- **A2A:** `query_events` and `watch` take the extended filter. The text parser adds `watch mmsi <9 digits>`, `events at port FIHEL last 24h` and `status`.
+- **Maritime sources:**
+  - Live AIS: Digitraffic Marine (Fintraffic, CC BY 4.0, no key, `Digitraffic-User` header). Whole-coverage `/api/ais/v1/locations` every 60 s; `/api/ais/v1/vessels` metadata (IMO, name, destination) every 10 min. Stored as vessel-state Parquet in `data/vessels/`.
+  - Watchlist: OpenSanctions `maritime` dataset (CC BY-NC 4.0), vessels tagged `sanction` or `mare.shadow`, kept in `data/vessel_watchlist.parquet`.
+- **`watchlist_vessel` detector:** fires when a listed vessel (matched by MMSI, or by IMO from AIS static data) reports a position inside a monitored port zone. One event per vessel per port visit; a gap of 6 h or more starts a new visit.
+  - `score`: sanction 0.9, shadow fleet 0.75.
+  - `confidence`: MMSI + IMO match 0.9; IMO only 0.75; MMSI only 0.6 (MMSIs get reused).
+  - Evidence: `track` (vessel GeoJSON in the zone) and `watchlist_hit`.
+  - Demo fallback: `--demo-replay-vessel` emits a labelled synthetic event (as XX-SYN01 does for aircraft).
+- **Alerts app:** new target kinds `port` and `vessel` (mmsi/imo). New page: a live monitoring board (map plus status per site, add/remove through the public API).
+- **Limits:**
+  - AIS covers only the Digitraffic area.
+  - There is no AIS history, so ports have no baseline (`port_disruption` is reserved).
+  - Dark or spoofed AIS is not detected.
+  - A runtime-added airfield shows `no_baseline` until live history builds up.
+
 ## 5. Plan and task board
 Approved 28 Nov.
 
@@ -159,6 +201,15 @@ Approved 28 Nov.
 | T16b | A2A `watch` skill: streaming + push notifications, fed by new events | T16a, T07 | [T16](specs/T16-a2a.md) | done | Dispatcher listener (a raising listener can't block webhooks); push retries 0/1/4/16 s, pending cap 1000; TTL + watch cap. |
 | T16c | Scripted A2A customer agent + runbook section | T16a, T16b | [T16](specs/T16-a2a.md) | done | `scripts/demo_a2a_customer.py` (push / stream). Orchestrator e2e verified, see §3. |
 | T17 | Dev/Customer console: recording proxy, A2A/MCP/REST/webhook/data UI, shallow customer view | T11, T12, T13, T16 | [T17](specs/T17-dev-console.md) | done | T17a server (53 tests), T17b shell + layer tabs + customer, T17c A2A/MCP/Traffic (32 JS tests). One fix round after a headless-browser check. Orchestrator fix: `src/devconsole` + static in pyproject wheel. Open: A2A Tasks action buttons wrap; v1 push-config-set params are a guess (button marked experimental). |
+| T18 | Schema v1 core: domain `maritime`, `watchlist_vessel`, subject mmsi/imo/name/flag/port, store columns (old files still read), EventFilter domain/port/mmsi/imo through REST/MCP/A2A filter parsing | – | [T18](specs/T18-schema-v1.md) | spec | §4.5 |
+| T19 | Site registry (`data/sites.json`), airfield catalog (OurAirports) + port catalog, REST airfields/ports GET/POST/DELETE/catalog | T18 | [T19](specs/T19-site-registry.md) | review | §4.5 |
+| T20 | Live runner + detectors use the registry (dynamic airfield set, no restart) | T19 | T20 | todo | |
+| T21 | Live AIS ingest (Digitraffic) → vessel-state Parquet + static metadata | – | [T21](specs/T21-ais-ingest.md) | implementing | |
+| T22 | Vessel watchlist (OpenSanctions maritime: sanction + shadow fleet) | – | [T22](specs/T22-vessel-watchlist.md) | done | 32 tests. Real build: 5795 rows / 5772 entities (4876 sanction, 896 shadow); GEFEST (mmsi 273272850) matches. `data/vessel_watchlist.parquet` built here |
+| T23 | `watchlist_vessel` detector + port status computation | T18, T19, T21, T22 | T23 | todo | |
+| T24 | Live runner maritime loop, vessel demo replay, `GET /v1/status`, MCP `get_status`, A2A text additions | T20, T23 | T24 | todo | |
+| T25 | Alerts app: port/vessel targets, maritime rendering, live monitoring board; dev console Sites | T19, T24 | T25 | todo | |
+| T26 | Runbook, pitch, state update for live sites | T25 | – | todo | |
 
 ## 6. Repo map
 - [CLAUDE.md](CLAUDE.md): project context, Contract, current state, task board.
