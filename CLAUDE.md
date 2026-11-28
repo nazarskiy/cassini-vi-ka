@@ -107,7 +107,7 @@ Approved 28 Nov.
 | T01 | Skeleton: `pyproject` (uv), package layout, Pydantic `Event` model per §4.2, ULID, Parquet event store (append/query with Polars), config | – | T01 | done | 67 tests pass; orchestrator fix: pytest asyncio loop-scope line in pyproject |
 | T02 | Historical ADS-B ingest → normalized state-vector Parquet (icao24, t, lat, lon, alt, gs, track, callsign, squawk, nic, nacp) for airport radius + dates | T00, T01 | T02 | done | T02a decoder+plan, T02b Range download; smoke slot 23 MB in 8.6 s; core fetch (2.34 GB) running |
 | T03 | Live ADS-B ingest from public APIs (adsb.lol, airplanes.live) by point/radius → same schema | T01 | T03 | done | 61 tests; smoke run vs adsb.fi LKPR: 14 rows |
-| T04 | Track segmentation + manoeuvre features: holding, go-around, diversion per airfield | T02 | T04 | implementing | T04a first, then T04b |
+| T04 | Track segmentation + manoeuvre features: holding, go-around, diversion per airfield | T02 | T04 | implementing | T04a done (segments, movements, hourly; EKCH sanity 15 Sep 10/8 vs 22 Sep 1/0); T04b next |
 | T05 | `airport_disruption` detector: hourly metrics, hour-of-week baseline, score/confidence, event emission | T04 | T05 | todo | |
 | T06 | Backtest: CPH, MUC, BRU/LGG, VNO closures → events + metrics (hit rate, detection lag vs official closure time, false alarms/day) | T05 | T06 | todo | pitch numbers |
 | T07 | Live runner: rolling-window detection on live feed → store → webhook dispatch | T03, T05, T09 | T07 | todo | |
