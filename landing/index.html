@@ -200,9 +200,9 @@ footer .wrap{display:flex;gap:20px;flex-wrap:wrap;justify-content:space-between;
 <script>
 {
 const AP=[{id:'LPPT',name:'Lisbon',lat:38.7813,lon:-9.1359,hold:22,holdNote:'Live traffic shows 3.1× the normal holding at LPPT'},{id:'LPFR',name:'Faro',lat:37.0144,lon:-7.9659,hold:0,holdNote:'No unusual holding at LPFR'}];
-const HOSP=[{n:'Lisbon University Hospital',lat:38.749,lon:-9.160,caps:['stemi','stroke','trauma'],off:[-14,-38]},{n:'Lisbon West Heart Centre',lat:38.712,lon:-9.255,caps:['stemi'],off:[30,34]},{n:'Setúbal General Hospital',lat:38.530,lon:-8.880,caps:[],note:'cath lab open 08–20 only',off:[26,32]},{n:'Faro Regional Hospital',lat:37.023,lon:-7.928,caps:['stemi'],off:[0,-38]}];
+const HOSP=[{n:'Lisbon University Hospital',lat:38.749,lon:-9.160,caps:['stemi','stroke','trauma'],off:[8,-62]},{n:'Lisbon West Heart Centre',lat:38.712,lon:-9.255,caps:['stemi'],off:[44,58]},{n:'Setúbal General Hospital',lat:38.530,lon:-8.880,caps:[],note:'cath lab open 08–20 only',off:[44,70]},{n:'Faro Regional Hospital',lat:37.023,lon:-7.928,caps:['stemi'],off:[22,-62]}];
 const HEMS=[{n:'Air ambulance Lisbon',lat:38.749,lon:-9.160,r:130},{n:'Air ambulance Loulé',lat:37.140,lon:-8.020,r:130}];
-const TRACK=[[40.25,-9.98],[39.30,-9.82],[38.15,-9.55]],PLAN=[[38.15,-9.55],[37.30,-9.30],[36.70,-9.12]];
+const TRACK=[[38.0,-11.15],[37.7,-10.35],[37.5,-9.7]],PLAN=[[37.5,-9.7],[37.3,-8.6],[37.05,-7.4]];
 const COAST=[[42.1,-8.9],[41.87,-8.87],[41.4,-8.78],[41.18,-8.68],[40.95,-8.65],[40.64,-8.75],[40.15,-8.87],[39.75,-9.03],[39.6,-9.07],[39.36,-9.4],[39.1,-9.38],[38.78,-9.5],[38.69,-9.42],[38.68,-9.24],[38.72,-9.12],[38.9,-8.98],[38.74,-8.96],[38.66,-9.08],[38.62,-9.2],[38.41,-9.21],[38.48,-8.95],[38.44,-8.8],[38.3,-8.78],[37.95,-8.87],[37.7,-8.8],[37.4,-8.82],[37.02,-8.99],[37.08,-8.67],[37.1,-8.25],[37.0,-7.95],[37.12,-7.62],[37.17,-7.4],[36.9,-6.9],[36.6,-6.3],[42.1,-6.3]];
 const NAMES={stemi:'heart attack',stroke:'stroke',trauma:'major trauma'},TARGET={stemi:120,stroke:120,trauma:60};
 const st={cond:'stemi',status:true,caps:true,hems:true,t:1};
@@ -232,7 +232,7 @@ function evaluate(){
 }
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function renderOpts(){
-  const R=evaluate(),ok=R.filter(r=>r.total!=null),win=ok.length?ok.reduce((m,r)=>r.total<m.total?r:m):null,tgt=TARGET[st.cond],max=Math.max(tgt+20,...ok.map(r=>r.total));
+  const R=evaluate(),ok=R.filter(r=>r.total!=null),tie=ok.length>1&&ok.every(r=>r.total===ok[0].total),win=ok.length&&!tie?ok.reduce((m,r)=>r.total<m.total?r:m):null,tgt=TARGET[st.cond],max=Math.max(tgt+20,...ok.map(r=>r.total));
   document.getElementById('opts').innerHTML=R.map(r=>{
     const isBest=win&&r===win;
     if(!r.best)return `<div class="opt"><div class="row"><span class="ap">${r.a.id} ${esc(r.a.name)}</span><span class="tot">–</span></div><div class="why">No hospital in reach can treat ${NAMES[st.cond]}.</div></div>`;
@@ -243,10 +243,11 @@ function renderOpts(){
   }).join('');
   const lis=R[0],far=R[1];
   let why='';
+  if(tie)why=`No clear winner: ${ok.map(r=>r.a.id).join(' and ')} both reach ${NAMES[st.cond]} care in about ${ok[0].total} min.`+(st.status?'':' Turn airport status on to break the tie.');
   if(win){
     const other=R.find(r=>r!==win&&r.total!=null);
-    why=`Divert to ${win.a.id}: ${NAMES[st.cond]} care in about ${win.total} min`+(other?`, ${other.total-win.total} min sooner than ${other.a.id}.`:'.');
-    if(win.a.id==='LPFR'&&st.status)why+=' Lisbon is closer, but the live holding there costs more than the extra flying.';
+    why=`Divert to ${win.a.id}: ${NAMES[st.cond]} care in about ${win.total} min`+(other?(other.total>win.total?`, ${other.total-win.total} min sooner than ${other.a.id}.`:`, the same as ${other.a.id}.`):'.');
+    if(other&&st.status&&win.hold<other.hold){const near=Math.abs(win.dist-other.dist)<20;why+=near?` Both airports are about ${Math.round((win.dist+other.dist)/2)} km away; the live holding at ${other.a.id} decides it.`:(win.dist>other.dist?` ${other.a.id} is closer, but the live holding there costs more than the extra flying.`:'')}
     if(!st.status)why+=' Airport status is off: holding is not counted.';
     if(!st.caps)why+=' Capabilities are off: the nearest hospital may not treat this condition.';
     if(win.total>tgt)why+=` Above the ${tgt} min target: pre-alert the receiving team now.`;
