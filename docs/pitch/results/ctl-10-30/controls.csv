@@ -1,0 +1,7 @@
+airfield,start,end,archive_covered_hours,baseline_eligible_hours,reason_counts,missing_slots,candidate_ids,false_alarm_ids,excluded_ground_truth_hours,excluded_selected_event_training_hours,excluded_control_baseline_sample_hours,inadequate_hours,status
+EBBR,2025-10-30T00:00:00Z,2025-10-31T00:00:00Z,24,17,"{""eligible"":17,""no_baseline"":2,""outage"":5}",[],[],[],0,0,0,7,insufficient_coverage
+EBLG,2025-10-30T00:00:00Z,2025-10-31T00:00:00Z,24,14,"{""eligible"":14,""no_baseline"":6,""outage"":4}",[],[],[],0,0,0,10,insufficient_coverage
+EDDM,2025-10-30T00:00:00Z,2025-10-31T00:00:00Z,24,17,"{""eligible"":17,""no_baseline"":6,""outage"":1}",[],[],[],0,0,0,7,insufficient_coverage
+EKCH,2025-10-30T00:00:00Z,2025-10-31T00:00:00Z,24,24,"{""eligible"":24}",[],"[""[\""EKCH\"",\""2025-10-30T04:00:00+00:00\"",\""2025-10-30T05:00:00+00:00\"",\""airport_disruption@0.1\"",\""e11b47d6d0c2d5ea57b9fbd6e93a33845b57d2bb5b1024df6619802b4c317ec3\""]""]","[""[\""EKCH\"",\""2025-10-30T04:00:00+00:00\"",\""2025-10-30T05:00:00+00:00\"",\""airport_disruption@0.1\"",\""e11b47d6d0c2d5ea57b9fbd6e93a33845b57d2bb5b1024df6619802b4c317ec3\""]""]",0,0,0,0,evaluated
+ENGM,2025-10-30T00:00:00Z,2025-10-31T00:00:00Z,24,17,"{""control_unavailable"":6,""eligible"":17,""outage"":1}",[],[],[],0,0,0,7,insufficient_coverage
+EYVI,2025-10-30T00:00:00Z,2025-10-31T00:00:00Z,24,4,"{""control_unavailable"":14,""eligible"":6,""outage"":4}",[],[],[],5,0,0,20,insufficient_coverage
