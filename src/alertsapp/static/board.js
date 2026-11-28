@@ -8,10 +8,22 @@
     built: false, visible: false, overview: null, loadedAt: null, staleSince: null, inflight: false, timer: null,
     fitPending: true, selected: null, addKind: 'airfields', pendingRemove: null, pendingTimer: null, rowErrors: new Map(),
     fac: { on: false, pref: false, layerGroup: null, markers: new Map(), inflight: null, seq: 0, timer: null, lastKey: null, lastOk: false, lastTruncated: false, items: [], kinds: { hospital: true, police: true, fire_station: true }, truncated: false, complete: false },
-    pendingFocus: null,
+    pendingFocus: null, pendingView: null,
+    live: null,
     L: null, mode: null, map: null, layers: new Map(), canvas: null, hits: [], searchTimer: null, searchSeq: 0, results: []
   };
   var pane = $('#boardPane'), main = $('#main');
+  var LIVE_PREF_KEYS = { air: 'seclayer.board.flights', ship: 'seclayer.board.ships' };
+  function mkLive(on) {
+    return { on: !!on, layerGroup: null, markers: new Map(), inflight: null, seq: 0, timer: null, lastOk: null, count: null, watch: 0,
+      truncated: false, clamped: false, error: null, zoomHint: false, circles: false, popup: null, popupKey: null, renderer: null, updatedAt: null };
+  }
+  function readLivePref(layer) {
+    var v = null;
+    try { v = window.localStorage.getItem(LIVE_PREF_KEYS[layer]); } catch (e) { v = null; }
+    return H.liveInitialOn(v, layer);
+  }
+  st.live = { air: mkLive(readLivePref('air')), ship: mkLive(readLivePref('ship')) };
 
   function el(tag, cls, text) {
     var n = document.createElement(tag);
@@ -93,7 +105,15 @@
     var prague = el('button', 'button quiet', 'Zoom to Prague'); prague.type = 'button'; prague.id = 'boardPrague';
     prague.addEventListener('click', function () { zoomToPrague(); });
     var facStatus = el('span', 'fac-status', ''); facStatus.id = 'boardFacilityStatus'; facStatus.setAttribute('role', 'status');
-    bar.append(refresh, fit, facBtn, prague, facStatus, updated, feeds);
+    var flightsBtn = el('button', 'button fac-toggle live-toggle', 'Flights'); flightsBtn.type = 'button'; flightsBtn.id = 'boardFlights';
+    flightsBtn.addEventListener('click', function () { setLive('air', !st.live.air.on, true); });
+    var shipsBtn = el('button', 'button fac-toggle live-toggle', 'Ships'); shipsBtn.type = 'button'; shipsBtn.id = 'boardShips';
+    shipsBtn.addEventListener('click', function () { setLive('ship', !st.live.ship.on, true); });
+    var portugal = el('button', 'button quiet', 'Zoom to Portugal'); portugal.type = 'button'; portugal.id = 'boardPortugal';
+    portugal.addEventListener('click', function () { zoomToPortugal(); });
+    var liveStatus = el('span', 'fac-status live-status', ''); liveStatus.id = 'boardLiveStatus'; liveStatus.setAttribute('role', 'status');
+    bar.append(refresh, fit, facBtn, flightsBtn, shipsBtn, prague, portugal, facStatus, liveStatus, updated, feeds);
+    liveSyncButtons();
     try { st.fac.pref = window.localStorage.getItem('seclayer.board.facilities') === '1'; } catch (e) { st.fac.pref = false; }
     var legend = el('div', 'fac-legend'); legend.id = 'boardFacilityLegend'; legend.hidden = true;
 
@@ -384,7 +404,7 @@
     host.prepend(n);
   }
   function stopView() {
-    facTeardown();
+    facTeardown(); liveTeardown();
     if (st.map) { st.map.remove(); st.map = null; }
     st.layers = new Map(); st.canvas = null; st.mode = null;
     var host = $('#boardMapHost'); Array.from(host.children).forEach(function (c) { c.remove(); });
@@ -400,8 +420,9 @@
     }).addTo(st.map);
     st.map.on('popupclose', function () { /* selection stays until Escape or another pick */ });
     setTimeout(function () { if (st.map) st.map.invalidateSize(); }, 0);
-    facStart();
+    facStart(); liveStart();
     if (st.pendingFocus) { var pf = st.pendingFocus; st.pendingFocus = null; focusFacility(pf); }
+    if (st.pendingView) { st.pendingView = null; zoomToPortugal(); }
   }
 
   // ---- Facilities layer (T30) --------------------------------------------------------------
@@ -583,7 +604,7 @@
     st.map.setView([pt[1], pt[0]], 11);
   }
   function startCanvas() {
-    st.mode = 'canvas'; facSyncButton();
+    st.mode = 'canvas'; facSyncButton(); liveSyncButtons();
     var host = $('#boardMapHost'); host.replaceChildren();
     st.canvas = el('canvas', 'board-canvas'); st.canvas.height = 420;
     st.canvas.addEventListener('click', canvasClick);
@@ -682,6 +703,242 @@
     if (best) select(best.key, false);
   }
 
+
+  // ---- Live positions: Flights + Ships layers (T32) ---------------------------------------------
+  var LIVE_NAMES = { air: 'Flights', ship: 'Ships' };
+  var LIVE_COLORS = { 'live-watch': '#c4452d', 'live-low': '#d98a00', 'live-ground': '#8aa0b0', 'live-neutral-air': '#1f6fb2', 'live-neutral-ship': '#1b8a8a' };
+  var LIVE_SVG = {
+    air: '<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path class="live-shape" d="M12 1.5l1.8 7.2 8.2 5v2.3l-8.2-2.4-.5 6 2.2 1.7V23L12 21.8 8.5 23v-1.7l2.2-1.7-.5-6L2 16v-2.3l8.2-5z"/><circle class="live-dotshape" cx="12" cy="12" r="5"/></svg>',
+    ship: '<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path class="live-shape" d="M12 2l5.5 8.5-1 11.5h-9l-1-11.5z"/><circle class="live-dotshape" cx="12" cy="12" r="5"/></svg>'
+  };
+  function liveEls() { return { air: $('#boardFlights'), ship: $('#boardShips'), status: $('#boardLiveStatus') }; }
+  function liveKeyFn(layer) { return layer === 'air' ? H.aircraftKey : H.vesselKey; }
+  function liveReady() { return st.mode === 'leaflet' && !!st.map; }
+  function liveSyncButtons() {
+    var e = liveEls(), ready = liveReady();
+    ['air', 'ship'].forEach(function (layer) {
+      var b = e[layer]; if (!b) return;
+      b.disabled = !ready;
+      b.title = ready ? (layer === 'air' ? 'Show live aircraft (ADS-B)' : 'Show live ships (AIS)') : 'Needs the map basemap';
+      var pressed = ready && st.live[layer].on;
+      b.setAttribute('aria-pressed', pressed ? 'true' : 'false'); b.classList.toggle('active', pressed);
+    });
+    liveStatus();
+  }
+  function liveStatus() {
+    var host = liveEls().status; if (!host) return;
+    host.replaceChildren();
+    if (st.mode !== 'leaflet') { if (st.mode === 'canvas') host.append(document.createTextNode('Map unavailable')); return; }
+    var lv = st.live, view = function (f) {
+      return { on: f.on, zoomHint: f.zoomHint, count: f.count, watch: f.watch, truncated: f.truncated, error: f.error, clamped: f.clamped };
+    };
+    var t = H.liveStatusText({ air: view(lv.air), ship: view(lv.ship) }), latest = 0;
+    t.parts.forEach(function (p, i) {
+      if (i) host.append(document.createTextNode(' · '));
+      host.append(document.createTextNode(p.text));
+      if (p.error) {
+        var b = el('button', 'link-button', 'Retry'); b.type = 'button';
+        b.addEventListener('click', function () { liveFetch(p.layer); });
+        host.append(' ', b);
+      } else if (lv[p.layer].updatedAt) latest = Math.max(latest, lv[p.layer].updatedAt);
+    });
+    if (latest) host.append(document.createTextNode(' · updated ' + new Date(latest).toISOString().slice(11, 19) + ' UTC'));
+  }
+  function liveAbort(f) {
+    clearTimeout(f.timer); f.timer = null;
+    if (f.inflight) { try { f.inflight.abort(); } catch (e) { /* ignore */ } f.inflight = null; }
+  }
+  function liveClearMarkers(f) {
+    if (f.layerGroup) f.layerGroup.clearLayers();
+    f.markers = new Map(); f.circles = false; f.count = null; f.watch = 0;
+    if (f.popupKey !== null && f.popup && st.map) st.map.closePopup(f.popup);
+    f.popupKey = null;
+  }
+  function liveStop() { ['air', 'ship'].forEach(function (l) { liveAbort(st.live[l]); }); }
+  function liveResume() {
+    if (!liveReady()) return;
+    ['air', 'ship'].forEach(function (l) { if (st.live[l].on) liveFetch(l); });
+  }
+  function liveTeardown() {
+    ['air', 'ship'].forEach(function (l) {
+      var f = st.live[l]; liveAbort(f); f.seq++;
+      st.live[l] = mkLive(f.on);
+    });
+  }
+  function liveSchedule(layer, ms) {
+    var f = st.live[layer];
+    clearTimeout(f.timer);
+    f.timer = setTimeout(function () {
+      if (st.live[layer] !== f || !st.map || !f.layerGroup || st.mode !== 'leaflet') return;
+      liveFetch(layer);
+    }, ms);
+  }
+  function liveStart() {
+    var map = st.map, L = st.L; if (!map) return;
+    if (!map.getPane('shipPane')) map.createPane('shipPane').style.zIndex = 440;
+    if (!map.getPane('airPane')) map.createPane('airPane').style.zIndex = 460;
+    ['air', 'ship'].forEach(function (layer) {
+      var f = st.live[layer];
+      f.layerGroup = L.featureGroup();   // FeatureGroup bubbles marker clicks (LayerGroup does not)
+      f.popup = L.popup();
+      f.renderer = L.canvas({ padding: 0.5, pane: layer === 'air' ? 'airPane' : 'shipPane' });
+      f.layerGroup.on('click', function (e) {
+        var m = e.layer; if (!m || !m._live || st.live[layer] !== f || !st.map) return;
+        f.popupKey = liveKeyFn(layer)(m._live);
+        f.popup.setLatLng(m.getLatLng()).setContent(livePopupNode(layer, m._live)).openOn(st.map);
+      });
+    });
+    map.on('popupclose', function (e) {
+      ['air', 'ship'].forEach(function (l) { var f = st.live[l]; if (e.popup === f.popup) f.popupKey = null; });
+    });
+    map.on('moveend', function () {
+      if (!st.map) return;
+      ['air', 'ship'].forEach(function (l) { if (st.live[l].on) liveSchedule(l, 400); });
+    });
+    ['air', 'ship'].forEach(function (layer) {
+      var f = st.live[layer];
+      if (!f.on) return;
+      f.layerGroup.addTo(map); map.attributionControl.addAttribution(liveAttribution(layer));
+    });
+    liveSyncButtons();
+    if (st.visible) liveResume();
+  }
+  function liveAttribution(layer) { return layer === 'air' ? H.LIVE_AIRCRAFT_ATTRIBUTION : H.LIVE_SHIP_ATTRIBUTION; }
+  function setLive(layer, on, byUser) {
+    var f = st.live[layer];
+    if (!liveReady() || !f.layerGroup) return;
+    on = !!on;
+    if (byUser) { try { window.localStorage.setItem(LIVE_PREF_KEYS[layer], on ? '1' : '0'); } catch (e) { /* storage blocked */ } }
+    var map = st.map;
+    if (on === f.on && map.hasLayer(f.layerGroup) === on) { liveSyncButtons(); return; }
+    f.on = on;
+    if (on) {
+      f.layerGroup.addTo(map); map.attributionControl.addAttribution(liveAttribution(layer));
+      f.zoomHint = false; f.error = null; liveFetch(layer);
+    } else {
+      f.seq++; liveAbort(f);
+      map.removeLayer(f.layerGroup); map.attributionControl.removeAttribution(liveAttribution(layer));
+      liveClearMarkers(f);
+      f.error = null; f.zoomHint = false; f.lastOk = null; f.truncated = false; f.clamped = false; f.updatedAt = null;
+    }
+    liveSyncButtons();
+  }
+  function liveFetch(layer) {
+    var f = st.live[layer], map = st.map;
+    if (!map || !f.layerGroup || st.mode !== 'leaflet') return;
+    clearTimeout(f.timer); f.timer = null;
+    if (!H.liveShouldRun({ on: f.on, boardVisible: st.visible, docHidden: document.hidden, mode: st.mode })) return;
+    var b = map.getBounds(), clamp = H.facilityClampBounds({ west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() });
+    if (layer === 'ship' && !H.liveShipZoomOk(map.getZoom())) {
+      f.seq++; liveAbort(f); liveClearMarkers(f); f.zoomHint = true; f.error = null; liveStatus(); return;
+    }
+    f.zoomHint = false;
+    var url = clamp ? (layer === 'air' ? H.liveAircraftQuery(clamp, H.LIVE_AIRCRAFT_MAX_AGE_S) : H.liveVesselQuery(clamp, H.LIVE_VESSEL_MAX_AGE_S)) : null;
+    if (!url) { f.seq++; liveAbort(f); liveStatus(); return; }
+    f.clamped = clamp.clamped;
+    if (f.inflight) { try { f.inflight.abort(); } catch (e) { /* ignore */ } }
+    var seq = ++f.seq, ctl = new AbortController(); f.inflight = ctl;
+    liveStatus();
+    api(url, { signal: ctl.signal }).then(function (body) {
+      if (st.live[layer] !== f || H.liveRequestGate({ on: f.on, latestSeq: f.seq }, seq) === 'drop') return;
+      f.inflight = null; f.lastOk = Date.now(); f.error = null;
+      var gen = body && typeof body.generated_at === 'string' ? Date.parse(body.generated_at) : NaN;
+      f.updatedAt = isNaN(gen) ? Date.now() : gen;
+      liveApply(layer, body && body.items);
+      liveStatus();
+      liveSchedule(layer, H.LIVE_REFRESH_MS);
+    }).catch(function (e) {
+      if (e && e.name === 'AbortError') return;
+      if (st.live[layer] !== f || seq !== f.seq || !f.on) return;
+      f.inflight = null; f.error = e && e.message ? e.message : 'error';
+      if (H.liveIsStale(f.lastOk, Date.now())) liveClearMarkers(f);
+      liveStatus();
+      liveSchedule(layer, H.LIVE_REFRESH_MS);
+    });
+  }
+  function liveMarkerColor(layer, cls) { return cls === 'live-neutral' ? LIVE_COLORS['live-neutral-' + layer] : LIVE_COLORS[cls]; }
+  function liveApplyMarker(layer, m) {
+    var item = m._live; if (!item) return;
+    var cls = layer === 'air' ? H.aircraftClass(item) : H.shipClass(item);
+    var rot = layer === 'air' ? H.aircraftRotation(item) : H.shipRotation(item);
+    if (m._circle) { m.setStyle({ color: liveMarkerColor(layer, cls), fillColor: liveMarkerColor(layer, cls) }); return; }
+    var node = m.getElement && m.getElement(); if (!node) return;
+    var g = node.firstChild; if (!g) return;
+    g.className = 'live-glyph ' + (layer === 'air' ? 'live-ac ' : 'live-ship ') + cls + (rot === null ? ' live-dot' : '');
+    g.style.transform = rot === null ? '' : 'rotate(' + rot + 'deg)';
+    node.title = liveTitle(layer, item);
+  }
+  function liveTitle(layer, it) {
+    if (layer === 'air') return H.aircraftPopupModel(it).title;
+    return H.vesselPopupModel(it).title;
+  }
+  function liveSetItem(layer, m, item) {
+    var wasWatch = m._watch;
+    m._live = item; m._watch = item.watchlisted === true;
+    if (!m._circle && wasWatch !== m._watch) m.setZIndexOffset(m._watch ? 1000 : 0);
+    liveApplyMarker(layer, m);
+  }
+  function liveMakeMarker(layer, item, circle) {
+    var L = st.L, f = st.live[layer], ll = [item.point[1], item.point[0]], m;
+    if (circle) {
+      m = L.circleMarker(ll, { radius: 4, weight: 1, fillOpacity: 0.85, renderer: f.renderer, pane: layer === 'air' ? 'airPane' : 'shipPane' });
+      m._circle = true;
+    } else {
+      var icon = L.divIcon({ className: 'live-marker', iconSize: [24, 24], iconAnchor: [12, 12], html: '<span class="live-glyph">' + LIVE_SVG[layer] + '</span>' });
+      m = L.marker(ll, { icon: icon, pane: layer === 'air' ? 'airPane' : 'shipPane', keyboard: false, title: liveTitle(layer, item), zIndexOffset: item.watchlisted === true ? 1000 : 0 });
+      m.on('add', function () { liveApplyMarker(layer, m); });
+    }
+    m._watch = item.watchlisted === true; m._live = item;
+    return m;
+  }
+  function liveApply(layer, rawItems) {
+    var f = st.live[layer], map = st.map, keyFn = liveKeyFn(layer);
+    if (!f.layerGroup || !map) return;
+    var items = H.mergeLive(rawItems, keyFn);
+    f.truncated = items.length >= H.LIVE_LIMIT;
+    var circles = H.liveUseCircles(items.length);
+    if (circles !== f.circles) { f.layerGroup.clearLayers(); f.markers = new Map(); f.circles = circles; }
+    var d = H.diffLive(Array.from(f.markers.keys()), items, keyFn);
+    d.remove.forEach(function (k) {
+      var m = f.markers.get(k);
+      if (m) f.layerGroup.removeLayer(m);
+      f.markers.delete(k);
+      if (f.popupKey === k) map.closePopup(f.popup);
+    });
+    d.update.forEach(function (it) {
+      var k = keyFn(it), m = f.markers.get(k); if (!m) return;
+      m.setLatLng([it.point[1], it.point[0]]);
+      liveSetItem(layer, m, it);
+      if (f.popupKey === k && f.popup && f.popup.isOpen && f.popup.isOpen()) f.popup.setContent(livePopupNode(layer, it));
+    });
+    d.add.forEach(function (it) {
+      var m = liveMakeMarker(layer, it, circles);
+      f.markers.set(keyFn(it), m); f.layerGroup.addLayer(m); liveApplyMarker(layer, m);
+    });
+    f.count = items.length;
+    f.watch = items.filter(function (i) { return i.watchlisted === true; }).length;
+  }
+  function livePopupNode(layer, item) {
+    var m = layer === 'air' ? H.aircraftPopupModel(item) : H.vesselPopupModel(item);
+    var n = el('div', 'site-popup live-popup');
+    n.append(el('strong', null, m.title));
+    if (m.subtitle) n.append(el('div', 'subtle', m.subtitle));
+    var pillText = layer === 'air' ? (m.watchlisted ? 'Watchlist' : '') : (m.watchlisted ? (m.risk || 'Watchlist') : '');
+    if (pillText) { var pills = el('div', 'fac-pills'); pills.append(el('span', 'pill live-pill-watch', pillText)); n.append(pills); }
+    m.rows.forEach(function (r) {
+      var row = el('div', 'live-row'); row.append(el('span', 'live-label', r[0]), el('span', null, r[1])); n.append(row);
+    });
+    if (m.source) n.append(el('div', 'subtle', 'Source: ' + m.source));
+    return n;
+  }
+  function zoomToPortugal() {
+    var v = H.livePortugalView();
+    if (st.mode === 'canvas') { toast('Basemap unavailable, live layers need the map'); return; }
+    if (!liveReady() || !st.live.air.layerGroup) { st.pendingView = v; ensureView(); return; }
+    setLive('air', true, false); setLive('ship', true, false);
+    st.map.setView(v.center, v.zoom);
+  }
+
   // ---- Show / hide ---------------------------------------------------------------------------
   function startTimer() {
     stopTimer();
@@ -697,11 +954,11 @@
     if (!st.built) build();
     st.visible = true; main.hidden = true; pane.hidden = false; setButtons(true);
     if (location.hash !== '#monitoring') history.replaceState(null, '', '#monitoring');
-    if (st.map) setTimeout(function () { st.map.invalidateSize(); }, 0);
+    if (st.map) setTimeout(function () { if (st.map) st.map.invalidateSize(); liveResume(); }, 0);
     load(); startTimer();
   }
   function hide() {
-    st.visible = false; pane.hidden = true; main.hidden = false; setButtons(false); stopTimer();
+    st.visible = false; pane.hidden = true; main.hidden = false; setButtons(false); stopTimer(); liveStop();
     if (location.hash === '#monitoring') history.replaceState(null, '', location.pathname + location.search);
   }
   function showFacility(point) {
@@ -713,7 +970,10 @@
   window.Board = { show: show, hide: hide, showFacility: showFacility };
   $('#viewBoard').addEventListener('click', show);
   $('#viewFeed').addEventListener('click', hide);
-  document.addEventListener('visibilitychange', function () { if (st.visible && !document.hidden) load(); });
+  document.addEventListener('visibilitychange', function () {
+    if (st.visible && !document.hidden) load();
+    if (document.hidden) liveStop(); else if (st.visible) liveResume();
+  });
   window.addEventListener('hashchange', function () {
     if (location.hash === '#monitoring' && !st.visible) show();
     else if (location.hash !== '#monitoring' && st.visible) hide();

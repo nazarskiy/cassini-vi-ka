@@ -12,7 +12,7 @@ from typing import Any
 
 from fastapi import Body, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
 
 from .engine import AlertEngine
@@ -34,6 +34,9 @@ EVIDENCE_ID = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 
 
 FACILITY_KINDS = ("hospital", "police", "fire_station")
+LIVE_ITEM_CAP = 2000
+LIVE_AIRFIELD_ID = re.compile(r"^[A-Za-z0-9]{3,4}$")
+LIVE_PORT_ID = re.compile(r"^[A-Za-z]{2}[A-Za-z0-9]{3}$")
 MAX_BBOX_LON_SPAN = 8.0
 MAX_BBOX_LAT_SPAN = 5.0
 
@@ -260,6 +263,49 @@ def create_app(
         if not isinstance(body, dict) or not isinstance(body.get("items"), list):
             raise _err(502, "layer_bad_response", "unexpected facilities response")
         return body
+
+    async def _live_proxy(call, bbox: str | None, site: str | None, pattern, site_code: str, site_label: str):
+        if bbox is None and not site:
+            raise _err(422, "missing_filter", "give a bbox or a site id")
+        if site is not None and not pattern.match(site):
+            raise _err(422, site_code, f"invalid {site_label} id")
+        box = _parse_bbox(bbox) if bbox is not None else None
+        try:
+            body = await call(box, site.upper() if site else None)
+        except LayerNotFound as exc:
+            if exc.code in ("airfield_not_found", "port_not_found"):
+                raise _err(404, exc.code, exc.message or "site not found") from exc
+            raise _err(502, "live_unsupported", "layer has no live positions API") from exc
+        except LayerRejected as exc:
+            raise _err(502, "layer_rejected", "layer rejected live positions request") from exc
+        except LayerUnavailable as exc:
+            raise _err(502, "layer_unavailable", "layer is unavailable") from exc
+        if not isinstance(body, dict) or not isinstance(body.get("items"), list):
+            raise _err(502, "layer_bad_response", "unexpected live positions response")
+        body = {**body, "items": body["items"][:LIVE_ITEM_CAP]}
+        return JSONResponse(content=body, headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/live/aircraft")
+    async def live_aircraft(
+        bbox: str | None = None,
+        airfield: str | None = None,
+        max_age_s: int = Query(120, ge=1, le=3600),
+    ):
+        return await _live_proxy(
+            lambda box, site: layer.live_aircraft(bbox=box, airfield=site, max_age_s=max_age_s),
+            bbox, airfield, LIVE_AIRFIELD_ID, "invalid_airfield", "airfield",
+        )
+
+    @app.get("/api/live/vessels")
+    async def live_vessels(
+        bbox: str | None = None,
+        port: str | None = None,
+        max_age_s: int = Query(600, ge=1, le=3600),
+    ):
+        return await _live_proxy(
+            lambda box, site: layer.live_vessels(bbox=box, port=site, max_age_s=max_age_s),
+            bbox, port, LIVE_PORT_ID, "invalid_port", "port",
+        )
 
     @app.get("/api/stream")
     async def stream(request: Request, last_event_id: str | None = Header(None, alias="Last-Event-ID")):

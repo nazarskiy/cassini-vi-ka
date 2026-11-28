@@ -26,3 +26,7 @@
 .fac-hospital{background:#c0392b}.fac-police{background:#1f4e9c}.fac-fire_station{background:#d35400}
 .fac-marker.fac-emergency{box-shadow:0 0 0 3px #c0392b,0 1px 4px #0006}
 .fac-legend{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}.fac-chip{border:1px solid var(--line);background:#fff;border-radius:14px;padding:2px 9px 2px 3px;font-size:12px;cursor:pointer;opacity:.55}.fac-chip.active{opacity:1}.fac-chip-dot{display:inline-block;width:16px;height:16px;border-radius:50%;color:#fff;font:700 10px/16px sans-serif;text-align:center}.fac-popup .fac-pills{margin:3px 0}
+.live-marker{background:none;border:0}.live-glyph{display:block;width:24px;height:24px;color:#1f6fb2}.live-glyph svg{display:block;fill:currentColor;stroke:#fff;stroke-width:1;paint-order:stroke;filter:drop-shadow(0 0 1px #0006)}.live-glyph .live-dotshape{display:none}.live-glyph.live-dot .live-shape{display:none}.live-glyph.live-dot .live-dotshape{display:inline}
+.live-glyph.live-ship{color:#1b8a8a}.live-glyph.live-low{color:#d98a00}.live-glyph.live-ground{color:#8aa0b0;opacity:.7}.live-glyph.live-watch{color:#c4452d}.live-glyph.live-ac.live-neutral{color:#1f6fb2}
+.live-toggle:disabled{opacity:.55;cursor:not-allowed}.live-status{margin-left:6px}.live-status .link-button{font-size:12px}
+.live-popup .live-row{display:flex;gap:8px;font-size:12px;margin-top:2px}.live-popup .live-label{color:var(--muted);min-width:84px}.live-pill-watch{background:#c4452d;color:#fff}

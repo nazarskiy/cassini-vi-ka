@@ -210,3 +210,41 @@ class LayerClient:
         if isinstance(body, list):
             return {"items": body, "next_cursor": None}
         return body
+
+    async def live_aircraft(
+        self,
+        *,
+        bbox: tuple[float, float, float, float] | None,
+        airfield: str | None,
+        max_age_s: int,
+    ) -> dict[str, Any]:
+        params: list[tuple[str, str]] = []
+        if bbox is not None:
+            params.append(("bbox", ",".join(repr(float(v)) for v in bbox)))
+        if airfield:
+            params.append(("airfield", airfield))
+        params.append(("max_age_s", str(max_age_s)))
+        response = await self._request("GET", "/v1/live/aircraft", params=params)
+        body = response.json()
+        if isinstance(body, list):
+            return {"items": body, "generated_at": None}
+        return body
+
+    async def live_vessels(
+        self,
+        *,
+        bbox: tuple[float, float, float, float] | None,
+        port: str | None,
+        max_age_s: int,
+    ) -> dict[str, Any]:
+        params: list[tuple[str, str]] = []
+        if bbox is not None:
+            params.append(("bbox", ",".join(repr(float(v)) for v in bbox)))
+        if port:
+            params.append(("port", port))
+        params.append(("max_age_s", str(max_age_s)))
+        response = await self._request("GET", "/v1/live/vessels", params=params)
+        body = response.json()
+        if isinstance(body, list):
+            return {"items": body, "generated_at": None}
+        return body

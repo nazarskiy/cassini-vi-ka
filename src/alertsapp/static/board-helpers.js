@@ -339,6 +339,172 @@
     return FACILITY_KINDS.every(function (k) { return !Array.isArray(ctx.responders[k]) || !ctx.responders[k].length; });
   }
 
+  // ---- Live positions (T32) ------------------------------------------------------------------
+  var LIVE_REFRESH_MS = 15000, LIVE_LIMIT = 2000, LIVE_SHIP_MIN_ZOOM = 8, LIVE_CIRCLE_THRESHOLD = 600;
+  var LIVE_AIRCRAFT_MAX_AGE_S = 120, LIVE_VESSEL_MAX_AGE_S = 600, LIVE_LOW_ALT_FT = 8000, LIVE_STALE_MS = 60000;
+  var LIVE_SHIP_ATTRIBUTION = 'AIS: Fintraffic Digitraffic (CC BY 4.0) · AISStream.io';
+  var LIVE_AIRCRAFT_ATTRIBUTION = 'ADS-B: adsb.fi';
+  var NAV_LABELS = ['under_way_engine', 'at_anchor', 'not_under_command', 'restricted_maneuverability', 'constrained_by_draught',
+    'moored', 'aground', 'fishing', 'under_way_sailing', 'reserved', 'reserved', 'towing_astern', 'pushing_or_towing_alongside', 'reserved', 'ais_sart', 'undefined'];
+
+  function liveQuery(path, bounds, maxAgeS, dflt) {
+    var bbox = facilityBboxParam(bounds);
+    if (!bbox) return null;
+    var age = isNum(maxAgeS) ? Math.max(1, Math.min(3600, Math.floor(maxAgeS))) : dflt;
+    return path + '?bbox=' + bbox + '&max_age_s=' + age;
+  }
+  function liveAircraftQuery(bounds, maxAgeS) { return liveQuery('/api/live/aircraft', bounds, maxAgeS, LIVE_AIRCRAFT_MAX_AGE_S); }
+  function liveVesselQuery(bounds, maxAgeS) { return liveQuery('/api/live/vessels', bounds, maxAgeS, LIVE_VESSEL_MAX_AGE_S); }
+  function liveShipZoomOk(zoom) { return isNum(zoom) && zoom >= LIVE_SHIP_MIN_ZOOM; }
+  function liveUseCircles(count) { return isNum(count) && count > LIVE_CIRCLE_THRESHOLD; }
+  function livePortugalView() { return { center: [38.72, -9.14], zoom: 9 }; }
+  function aircraftKey(it) {
+    if (!isObj(it) || typeof it.icao24 !== 'string') return null;
+    var k = it.icao24.trim().toLowerCase();
+    return /^~?[0-9a-f]{6}$/.test(k) ? k : null;
+  }
+  function vesselKey(it) {
+    if (!isObj(it)) return null;
+    var k = typeof it.mmsi === 'number' ? String(it.mmsi) : (typeof it.mmsi === 'string' ? it.mmsi.trim() : '');
+    return /^\d{9}$/.test(k) ? k : null;
+  }
+  function livePoint(p) { return validPoint(p) && p[0] >= -180 && p[0] <= 180 && p[1] >= -90 && p[1] <= 90; }
+  function mergeLive(items, keyFn) {
+    var byKey = {}, order = [];
+    (Array.isArray(items) ? items : []).forEach(function (it) {
+      if (!isObj(it) || !livePoint(it.point)) return;
+      var k = keyFn(it); if (k === null || k === undefined) return;
+      if (!Object.prototype.hasOwnProperty.call(byKey, k)) order.push(k);
+      byKey[k] = it;
+    });
+    return order.map(function (k) { return byKey[k]; });
+  }
+  function diffLive(existingKeys, items, keyFn) {
+    var have = {}, now = {}, out = { add: [], update: [], remove: [] };
+    (Array.isArray(existingKeys) ? existingKeys : []).forEach(function (k) { have[k] = true; });
+    (Array.isArray(items) ? items : []).forEach(function (it) {
+      var k = keyFn(it); now[k] = true;
+      (Object.prototype.hasOwnProperty.call(have, k) ? out.update : out.add).push(it);
+    });
+    Object.keys(have).forEach(function (k) { if (!now[k]) out.remove.push(k); });
+    return out;
+  }
+  function aircraftClass(it) {
+    if (!isObj(it)) return 'live-neutral';
+    if (it.watchlisted === true) return 'live-watch';
+    if (it.on_ground === true) return 'live-ground';
+    if (isNum(it.alt_ft) && it.alt_ft < LIVE_LOW_ALT_FT) return 'live-low';
+    return 'live-neutral';
+  }
+  function shipClass(it) { return isObj(it) && it.watchlisted === true ? 'live-watch' : 'live-neutral'; }
+  function aircraftRotation(it) {
+    if (!isObj(it) || !isNum(it.track_deg)) return null;
+    return ((it.track_deg % 360) + 360) % 360;
+  }
+  function shipRotation(it) {
+    if (!isObj(it)) return null;
+    if (isNum(it.heading) && it.heading >= 0 && it.heading <= 359) return it.heading;
+    if (isNum(it.cog_deg) && it.cog_deg >= 0 && it.cog_deg < 360) return it.cog_deg;
+    return null;
+  }
+  function groupInt(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+  function formatAlt(altFt, onGround) {
+    if (onGround === true) return 'on ground';
+    if (!isNum(altFt)) return '-';
+    if (altFt >= 18000) return 'FL' + ('000' + Math.round(altFt / 100)).slice(-3);
+    return groupInt(altFt) + ' ft';
+  }
+  function formatSpeed(v, unit) {
+    if (!isNum(v)) return '-';
+    var u = unit === 'kn' ? 'kn' : 'kt';
+    return (u === 'kn' && v < 100 ? v.toFixed(1) : String(Math.round(v))) + ' ' + u;
+  }
+  function humanize(v) {
+    if (typeof v !== 'string' || !v.trim()) return '';
+    var t = v.trim().replace(/_/g, ' ');
+    return t.charAt(0).toUpperCase() + t.slice(1);
+  }
+  function navStatusLabel(v) {
+    if (v === null || v === undefined) return '-';
+    if (typeof v === 'number') return isNum(v) && v >= 0 && v <= 15 && Math.floor(v) === v ? humanize(NAV_LABELS[v]) : '-';
+    return humanize(v) || '-';
+  }
+  function riskLabel(risk) { return risk === 'sanction' ? 'Sanctioned' : risk === 'shadow_fleet' ? 'Shadow fleet' : ''; }
+  function ageLabel(seenAt, nowMs) {
+    var t = typeof seenAt === 'string' ? Date.parse(seenAt) : NaN;
+    if (isNaN(t)) return '';
+    var s = Math.max(0, Math.round(((nowMs === undefined ? Date.now() : nowMs) - t) / 1000));
+    if (s < 60) return s + ' s ago';
+    if (s < 3600) return Math.round(s / 60) + ' min ago';
+    if (s < 86400) return Math.round(s / 3600) + ' h ago';
+    return Math.round(s / 86400) + ' d ago';
+  }
+  function addRow(rows, label, value) {
+    if (value === null || value === undefined || value === '' || value === '-') return;
+    rows.push([label, String(value)]);
+  }
+  function deg(v) { return isNum(v) ? Math.round(v) + '°' : null; }
+  function sourceOf(it) { return str(it.source) || null; }
+  function aircraftPopupModel(it, nowMs) {
+    it = isObj(it) ? it : {};
+    var rows = [], sub = [str(it.registration), str(it.type_code)].filter(Boolean).join(' · ');
+    addRow(rows, 'Altitude', formatAlt(it.alt_ft, it.on_ground === true));
+    addRow(rows, 'Speed', formatSpeed(it.gs_kt, 'kt'));
+    if (isNum(it.vrate_fpm)) addRow(rows, 'Vertical rate', (it.vrate_fpm > 0 ? '+' : '') + groupInt(it.vrate_fpm) + ' fpm');
+    addRow(rows, 'Track', deg(it.track_deg));
+    addRow(rows, 'Squawk', str(it.squawk));
+    addRow(rows, 'Near', str(it.airfield));
+    addRow(rows, 'icao24', str(it.icao24));
+    addRow(rows, 'Seen', ageLabel(it.seen_at, nowMs));
+    return { title: str(it.callsign) || str(it.registration) || str(it.icao24) || 'Aircraft', subtitle: sub, rows: rows,
+      watchlisted: it.watchlisted === true, source: sourceOf(it) };
+  }
+  function vesselPopupModel(it, nowMs) {
+    it = isObj(it) ? it : {};
+    var rows = [], mmsi = vesselKey(it);
+    addRow(rows, 'MMSI', mmsi);
+    addRow(rows, 'IMO', str(it.imo));
+    addRow(rows, 'Speed', formatSpeed(it.sog_kn, 'kn'));
+    addRow(rows, 'Course', deg(it.cog_deg));
+    addRow(rows, 'Heading', deg(it.heading));
+    addRow(rows, 'Status', it.nav_status === null || it.nav_status === undefined ? null : navStatusLabel(it.nav_status));
+    addRow(rows, 'Destination', str(it.destination));
+    addRow(rows, 'In port zone', str(it.port));
+    addRow(rows, 'Seen', ageLabel(it.seen_at, nowMs));
+    return { title: str(it.name) || (mmsi ? 'MMSI ' + mmsi : 'Vessel'), subtitle: humanize(it.ship_type), rows: rows,
+      watchlisted: it.watchlisted === true, risk: riskLabel(it.risk), source: sourceOf(it) };
+  }
+  // Per layer {on, zoomHint, count, watch, truncated, error, clamped}. Returns {parts:[{layer,text,error}], text}.
+  function liveStatusText(layers) {
+    var defs = [['air', 'Flights', 'aircraft'], ['ship', 'Ships', 'ships']], parts = [];
+    var src = isObj(layers) ? layers : {};
+    defs.forEach(function (d) {
+      var l = src[d[0]];
+      if (!isObj(l) || !l.on) return;
+      if (l.error) { parts.push({ layer: d[0], error: true, text: d[1] + ' unavailable (' + String(l.error) + ')' }); return; }
+      if (l.zoomHint) { parts.push({ layer: d[0], error: false, text: 'Zoom in to see ships (zoom ' + LIVE_SHIP_MIN_ZOOM + '+)' }); return; }
+      var text;
+      if (!isNum(l.count)) text = d[1] + ': loading…';
+      else if (l.count === 0) text = 'No live ' + d[2] + ' in view';
+      else text = d[1] + ': ' + l.count + (isNum(l.watch) && l.watch > 0 ? ' (' + l.watch + ' watchlisted)' : '');
+      if (isNum(l.count) && l.count > 0 && l.truncated) text += ' · showing first ' + LIVE_LIMIT + ', zoom in for more';
+      if (isNum(l.count) && l.clamped) text += ' · centre of view only';
+      parts.push({ layer: d[0], error: false, text: text });
+    });
+    return { parts: parts, text: parts.map(function (p) { return p.text; }).join(' · ') };
+  }
+  function liveRequestGate(state, seq) {
+    var s = isObj(state) ? state : {};
+    return (!s.on || seq !== s.latestSeq) ? 'drop' : 'apply';
+  }
+  function liveShouldRun(s) { s = isObj(s) ? s : {}; return !!s.on && !!s.boardVisible && !s.docHidden && s.mode === 'leaflet'; }
+  function liveIsStale(lastOkMs, nowMs) { return !isNum(lastOkMs) || nowMs - lastOkMs > LIVE_STALE_MS; }
+  function liveInitialOn(stored, layer) {
+    if (stored === '1') return true;
+    if (stored === '0') return false;
+    return layer === 'air';
+  }
+
   var api = {
     AIRFIELD_ID: AIRFIELD_ID, LOCODE: LOCODE, STATE_COLORS: STATE_COLORS, STATE_LABELS: STATE_LABELS,
     fmtNum: fmtNum, fmtAge: fmtAge, siteState: siteState, formatAirfieldLine: formatAirfieldLine,
@@ -351,7 +517,18 @@
     facilityQuery: facilityQuery, formatDistance: formatDistance, specialityLabel: specialityLabel,
     formatAddress: formatAddress, telHref: telHref, safeUrl: safeUrl, facilityTitle: facilityTitle,
     facilityPopupModel: facilityPopupModel, mergeFacilityItems: mergeFacilityItems, countByKind: countByKind,
-    sortResponders: sortResponders, respondersEmpty: respondersEmpty
+    sortResponders: sortResponders, respondersEmpty: respondersEmpty,
+    LIVE_REFRESH_MS: LIVE_REFRESH_MS, LIVE_LIMIT: LIVE_LIMIT, LIVE_SHIP_MIN_ZOOM: LIVE_SHIP_MIN_ZOOM,
+    LIVE_CIRCLE_THRESHOLD: LIVE_CIRCLE_THRESHOLD, LIVE_AIRCRAFT_MAX_AGE_S: LIVE_AIRCRAFT_MAX_AGE_S,
+    LIVE_VESSEL_MAX_AGE_S: LIVE_VESSEL_MAX_AGE_S, LIVE_LOW_ALT_FT: LIVE_LOW_ALT_FT, LIVE_STALE_MS: LIVE_STALE_MS,
+    LIVE_SHIP_ATTRIBUTION: LIVE_SHIP_ATTRIBUTION, LIVE_AIRCRAFT_ATTRIBUTION: LIVE_AIRCRAFT_ATTRIBUTION,
+    liveAircraftQuery: liveAircraftQuery, liveVesselQuery: liveVesselQuery, liveShipZoomOk: liveShipZoomOk,
+    liveUseCircles: liveUseCircles, livePortugalView: livePortugalView, aircraftKey: aircraftKey, vesselKey: vesselKey,
+    mergeLive: mergeLive, diffLive: diffLive, aircraftClass: aircraftClass, shipClass: shipClass,
+    aircraftRotation: aircraftRotation, shipRotation: shipRotation, formatAlt: formatAlt, formatSpeed: formatSpeed,
+    navStatusLabel: navStatusLabel, humanize: humanize, riskLabel: riskLabel, ageLabel: ageLabel,
+    aircraftPopupModel: aircraftPopupModel, vesselPopupModel: vesselPopupModel, liveStatusText: liveStatusText,
+    liveRequestGate: liveRequestGate, liveShouldRun: liveShouldRun, liveIsStale: liveIsStale, liveInitialOn: liveInitialOn
   };
   root.BoardHelpers = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
