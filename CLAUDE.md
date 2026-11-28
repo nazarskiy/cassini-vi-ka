@@ -108,6 +108,18 @@ On top of it, build a **watchlist-alerts app** that uses only the layer's public
 | `compare_to_baseline` | `airfield`, `metric`, `since`, `until` | same as `/v1/baselines` |
 | `get_evidence` | `event_id`, `evidence_id` | evidence metadata + inline content (GeoJSON/JSON text, PNG as image) |
 
+### 4.4 A2A agent interface (approved 28 Nov)
+- **Library:** the public `a2a-sdk` (Python). Runs in the layer process and reads the same stores as REST and MCP; the layer agent itself is deterministic (no LLM).
+- **Agent Card:** `GET /.well-known/agent-card.json`, public. It declares an `apiKey` security scheme (`X-API-Key` header), streaming and push notifications.
+- **Endpoint:** `/a2a` (A2A 1.0 JSON-RPC as in a2a-sdk 1.3: `SendMessage`, `SendStreamingMessage`, `GetTask`, `CancelTask`, `SubscribeToTask`, push-notification config methods; header `A2A-Version: 1.0`). Auth is `X-API-Key`.
+- **Skills:**
+  - `query_events`: takes an `EventFilter` and `limit` (≤100). Returns an artifact holding the compact event list (as in MCP `query_events`) plus a text summary.
+  - `explain_event`: takes an `id`. Returns an artifact with the same plain text as MCP `explain_event`, plus the full `Event` as data.
+  - `watch`: takes an `EventFilter`. The task stays `working`, and each new matching event is sent as an artifact update, by streaming and by push notification. `CancelTask` ends the watch.
+- **Requests:** a message part carrying the data `{skill, filter | id, limit}`, or short text read by a keyword parser (e.g. `watch icao24 4b1814`, `events at EKCH last 24h`, `explain evt_…`). Text the parser does not understand gets an `input-required` reply listing examples.
+- **Push delivery:** at-least-once, and receivers dedupe on `event.id`. The push carries the customer's token (A2A push-notification auth). Watches live in memory and are lost on restart.
+- **Demo customer agent:** a separate, scripted process that uses only A2A (Agent Card + `/a2a`).
+
 ## 5. Plan and task board
 Approved 28 Nov.
 
@@ -132,6 +144,10 @@ Approved 28 Nov.
 | T13 | Alerts app backend: own subscriptions (target, rule, channel), webhook receiver, matching, alert feed | T11 | [T13](specs/T13-alerts-backend.md) | done | Alerts and layer REST suite: 137 passed. Real replay verified one alert and the coverage evidence proxy. Orchestrator added `src/alertsapp` to the wheel package list. |
 | T14 | Alerts app UI: subscriptions, alert feed, evidence view with track map; Slack channel | T13 | [T14](specs/T14-alerts-ui.md) | done | Same-origin UI on the existing service. |
 | T15 | Demo script, pitch metrics, limits slide inputs | T06, T14 | – | done | T15a: verified runbook + `scripts/demo_*.py`. T15b: `docs/pitch/PITCH.md` with final backtest numbers, limits, Q&A; RUNBOOK backtest section. T15c: `scripts/pitch_chart.py` + charts. Orchestrator fix: test count in PITCH.md. |
+| T16p | A2A text/data request parser (pure) | – | [T16](specs/T16-a2a.md) | done | 20 tests; strict data-part validation (see spec Deviations) |
+| T16a | A2A server: Agent Card, `/a2a`, skills `query_events` + `explain_event`, data and text requests | T11, T12 | [T16](specs/T16-a2a.md) | approved | §4.4 |
+| T16b | A2A `watch` skill: streaming + push notifications, fed by new events | T16a, T07 | [T16](specs/T16-a2a.md) | approved | |
+| T16c | Scripted A2A customer agent + runbook section | T16a, T16b | [T16](specs/T16-a2a.md) | approved | demo: card → query → watch → push on `--demo-replay XX-SYN01` |
 
 ## 6. Repo map
 - [CLAUDE.md](CLAUDE.md): project context, Contract, current state, task board.
