@@ -18,12 +18,18 @@ On top of it, build a **watchlist-alerts app** that uses only the layer's public
 
 **Demo:**
 - A backtest on the 2025 European airport drone and balloon closures.
-- A live ADS-B feed from the adsb.lol / airplanes.live public APIs (no own receiver).
+- A live ADS-B feed from public APIs: adsb.fi primary, adsb.lol fallback (no own receiver; airplanes.live not used, 403 until approved).
 - An alert firing in the alerts app.
 
 **Judging:** a third of the score is team fit; business value and the pitch also count. Show a concrete user, real metrics and honest limits.
 
 ## 3. Current state (update after every task)
+- **28 Nov, 12:15** (third machine, macOS, fresh clone):
+  - History re-fetched into `data/` here (`--events all`: 199 slots fetched, 164 of 363 missing in the archive), plus whole control days 9, 16, 23, 30 Oct and 6 Nov (240/240 slots). Watchlist rebuilt (342 entities, 343 rows, 201 with icao24).
+  - **Final backtest** (`data/backtest/final`, control window 9 Oct–7 Nov): 2 hits / 3 evaluated (EKCH +30 min, EBBR 0 min, median +15; miss EYVI 30 Oct); 6 excluded (EDDM ×2 and EYVI 25 Oct no data; ENGM, EYVI 4 Oct, EBLG insufficient coverage). False alarms: strict single window 0 / 1 adequate airfield-day; per-day windows (`data/backtest/perday-*`) 1 / 4 (EKCH 30 Oct 04–05 UTC) = 0.25 per adequate airfield-day. Only EKCH reaches the adequacy bar on control days.
+  - T15b done: `docs/pitch/PITCH.md` (pitch, metrics, limits, Q&A; team table still to fill by the team) + RUNBOOK backtest section. T15c done: `scripts/pitch_chart.py`; charts in `docs/pitch/assets/` (EKCH, EBBR).
+  - Full suite: 500 passed, 3 skipped. Demo path re-verified on this Mac (demo replay → signed webhook → 2 alerts, UI 200).
+  - Open for the team: fill the team-fit table; build slides from PITCH.md; live LKPR disruption detection needs a warmed-up baseline (shows `no_baseline` on a fresh data dir).
 - **28 Nov, 12:00** (second machine, fresh clone; at most 3 agents run at once):
   - All of T00–T14 done; 496 tests pass. Review of the T07/T12/T14 commit found that the live runner crashed at startup (fixed). MCP Host check made configurable (`SECLAYER_MCP_ALLOWED_HOSTS`). The demo alert now goes through the real webhook path (`live_runner --demo-replay XX-SYN01`, T07b).
   - Demo verified end to end on this machine: `docs/demo/RUNBOOK.md`.
@@ -125,7 +131,7 @@ Approved 28 Nov.
 | T12 | MCP server (5 tools) on the shared query module | T11 | [T12](specs/T12-mcp-server.md) | done | Slashless streamable HTTP endpoint. Follow-up: Host allowlist via env (default off, API key still required); empty query returns a text block. |
 | T13 | Alerts app backend: own subscriptions (target, rule, channel), webhook receiver, matching, alert feed | T11 | [T13](specs/T13-alerts-backend.md) | done | Alerts and layer REST suite: 137 passed. Real replay verified one alert and the coverage evidence proxy. Orchestrator added `src/alertsapp` to the wheel package list. |
 | T14 | Alerts app UI: subscriptions, alert feed, evidence view with track map; Slack channel | T13 | [T14](specs/T14-alerts-ui.md) | done | Same-origin UI on the existing service. |
-| T15 | Demo script, pitch metrics, limits slide inputs | T06, T14 | – | in progress | T15a done: verified runbook + `scripts/demo_*.py`. T15b (pitch numbers, limits) pending the final backtest. |
+| T15 | Demo script, pitch metrics, limits slide inputs | T06, T14 | – | done | T15a: verified runbook + `scripts/demo_*.py`. T15b: `docs/pitch/PITCH.md` with final backtest numbers, limits, Q&A; RUNBOOK backtest section. T15c: `scripts/pitch_chart.py` + charts. Orchestrator fix: test count in PITCH.md. |
 
 ## 6. Repo map
 - [CLAUDE.md](CLAUDE.md): project context, Contract, current state, task board.

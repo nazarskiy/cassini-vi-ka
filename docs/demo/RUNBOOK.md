@@ -1,6 +1,6 @@
 # Demo runbook (verified 28 Nov 2026 on the dev machine)
 
-Everything below was actually run; outputs are real (trimmed). Backtest (T06) is not covered here.
+Everything below was actually run; outputs are real (trimmed). Backtest (T06): see the Backtest section at the end.
 Three terminals: **T1** layer + live runner + MCP (port 8210), **T2** alerts app (port 8211), **T3** presenter commands.
 Ports 8210/8211 were free; the code defaults are 8000 (layer) and 8100 (alerts).
 
@@ -105,3 +105,26 @@ Ctrl-C in T1 and T2 (the live runner joins its worker, up to ~30 s). Then `ps au
 - MCP 421 for non-localhost Host headers (see section 4).
 - Replay events do not trigger layer-side webhooks (separate process); only backfill or the signed-webhook helper deliver them.
 - Not verified here: Sentinel-2 chips (no CDSE credentials), Slack, real watchlist build, real airport_disruption events live (no baseline in scratch dir), UI in a browser.
+
+## Backtest (T06)
+Offline; uses data already in `./data`, no network. Run 28 Nov 2026 on freshly fetched data, detector frozen, no tuning.
+```bash
+.venv/bin/python -m seclayer.backtest --events all \
+  --control-start 2025-10-09T00:00:00Z --control-end 2025-11-07T00:00:00Z \
+  --output-dir data/backtest/final     # about 10 s
+```
+Prints (summary): `Events: 2 hits / 3 evaluated; 1 misses, 6 excluded; hit rate 0.667`, then the control-day lines.
+Outputs in `data/backtest/final/`: `events.csv`, `controls.csv`, `summary.json` (exact denominators, missing slots).
+Per-day control windows (each Thursday its own window, as the live detector runs), e.g. 30 Oct:
+```bash
+.venv/bin/python -m seclayer.backtest --events all \
+  --control-start 2025-10-30T00:00:00Z --control-end 2025-10-31T00:00:00Z \
+  --output-dir data/backtest/perday-10-30
+```
+Same for 9, 16, 23 Oct and 6 Nov (outputs `data/backtest/perday-10-DD`, `perday-11-06`).
+Pitch charts (need `uv sync --group pitch`); outputs go to `docs/pitch/assets/`:
+```bash
+.venv/bin/python scripts/pitch_chart.py ekch-2025-09-22 --pad-hours 1
+.venv/bin/python scripts/pitch_chart.py ebbr-2025-11-04 --pad-hours 1
+```
+Results and caveats: `docs/pitch/PITCH.md` section 6.
