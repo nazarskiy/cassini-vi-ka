@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from seclayer.filters import EventFilter
 from seclayer.models import EVENT_ID_RE
 
-Skill = Literal["query_events", "explain_event", "watch"]
+Skill = Literal["query_events", "explain_event", "watch", "status"]
 
 
 @dataclass(frozen=True)
@@ -33,9 +33,12 @@ EXAMPLES: tuple[str, ...] = (
     "explain evt_01M8GTAMB0KNQHJ4Q3W2Z5X7YC",
     "watch icao24 4b1814",
     'data part: {"skill": "query_events", "filter": {"airfield": ["EKCH"]}, "limit": 20}',
+    "events at port FIHEL last 24h",
+    "watch mmsi 273123456",
+    "status",
 )
 
-_SKILLS = ("query_events", "explain_event", "watch")
+_SKILLS = ("query_events", "explain_event", "watch", "status")
 _QUERY_VERBS = {"events", "query", "show", "find", "list"}
 _FILLERS = {"in", "for", "the", "of", "with", "and", "a", "new", "all", "latest", "me", "event", "events"}
 _TYPE_ALIASES = {
@@ -43,9 +46,14 @@ _TYPE_ALIASES = {
     "disruption": "airport_disruption",
     "watchlist_flight": "watchlist_flight",
     "watchlist": "watchlist_flight",
+    "watchlist_vessel": "watchlist_vessel",
+    "vessel": "watchlist_vessel",
 }
 _LAST_RE = re.compile(r"^(\d{1,4})([mhd])$")
 _ICAO4_RE = re.compile(r"^[A-Za-z0-9]{4}$")
+_MMSI_RE = re.compile(r"^\d{9}$")
+_IMO_RE = re.compile(r"^\d{7}$")
+_LOCODE_RE = re.compile(r"^[A-Z]{2}[A-Z0-9]{3}$")
 _UNIT = {"m": "minutes", "h": "hours", "d": "days"}
 
 
@@ -89,9 +97,13 @@ def _parse_data(data: dict) -> SkillRequest:
         raise _fail(f"Unknown key(s) in data part: {', '.join(extra)}. Allowed: skill, filter, limit, id.")
     skill = data.get("skill")
     if skill is None:
-        raise _fail("The data part needs a 'skill' (query_events, explain_event or watch).")
+        raise _fail("The data part needs a 'skill' (query_events, explain_event, watch or status).")
     if skill not in _SKILLS:
-        raise _fail(f"Unknown skill {skill!r}. Use one of: query_events, explain_event, watch.")
+        raise _fail(f"Unknown skill {skill!r}. Use one of: query_events, explain_event, watch, status.")
+    if skill == "status":
+        if len(data) > 1:
+            raise _fail("status takes no other fields.")
+        return SkillRequest(skill="status")
     if skill == "explain_event":
         if "filter" in data or "limit" in data:
             raise _fail("explain_event takes only 'id'.")
@@ -126,6 +138,10 @@ def _parse_text(text: str, now: datetime) -> SkillRequest:
         if len(rest) != 1 or not EVENT_ID_RE.match(rest[0]):
             raise _fail("explain needs exactly one event id like evt_<26 chars>.")
         return SkillRequest(skill="explain_event", event_id=rest[0])
+    if verb == "status":
+        if rest:
+            raise _fail("status takes no arguments.")
+        return SkillRequest(skill="status")
     if verb == "watch":
         skill: Skill = "watch"
     elif verb in _QUERY_VERBS:
@@ -154,6 +170,30 @@ def _parse_text(text: str, now: datetime) -> SkillRequest:
         elif low in ("icao24", "aircraft"):
             add("icao24", [x for x in arg(i, tok).split(",") if x])
             i += 2
+        elif low == "mmsi":
+            vals = [x for x in arg(i, tok).split(",") if x]
+            for v in vals:
+                if not _MMSI_RE.match(v):
+                    raise _fail(f"'{v}' is not a 9-digit MMSI.")
+            add("mmsi", vals)
+            i += 2
+        elif low == "imo":
+            vals = [x[3:] if x.lower().startswith("imo") else x for x in arg(i, tok).split(",") if x]
+            for v in vals:
+                if not _IMO_RE.match(v):
+                    raise _fail(f"'{v}' is not a 7-digit IMO number.")
+            add("imo", vals)
+            i += 2
+        elif low == "port" or (low == "at" and i + 1 < len(rest) and rest[i + 1].lower() == "port"):
+            n = i + (1 if low == "port" else 2)
+            if n >= len(rest):
+                raise _fail("'port' needs a value.")
+            vals = [x.upper() for x in rest[n].split(",") if x]
+            for v in vals:
+                if not _LOCODE_RE.match(v):
+                    raise _fail(f"'{v}' is not a 5-character UN/LOCODE like FIHEL.")
+            add("port", vals)
+            i = n + 1
         elif low in ("at", "airfield", "airport"):
             vals = [x for x in arg(i, tok).split(",") if x]
             for v in vals:
@@ -168,7 +208,7 @@ def _parse_text(text: str, now: datetime) -> SkillRequest:
                 val, step = low, 1
             canon = _TYPE_ALIASES.get(val.lower())
             if canon is None:
-                raise _fail(f"Unknown type {val!r}. Use airport_disruption or watchlist_flight.")
+                raise _fail(f"Unknown type {val!r}. Use airport_disruption, watchlist_flight or watchlist_vessel.")
             add("type", [canon])
             i += step
         elif low == "last":

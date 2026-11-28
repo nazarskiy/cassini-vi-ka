@@ -378,3 +378,21 @@ def test_two_stores_same_dir(tmp_path):
     assert b.append([e]) == 0
     assert a.count() == 1 and b.count() == 1
     assert b.get(e.id) == e
+
+
+def test_count_by(store):
+    from seclayer.testing import make_vessel_event
+    evs = [at_airfield("EKCH", BASE + timedelta(minutes=i)) for i in range(2)]
+    evs.append(at_airfield("EBBR", BASE + timedelta(minutes=5)))
+    evs.append(make_event(id=new_event_id(BASE + timedelta(minutes=6)), type=EventType.watchlist_flight,
+                          icao24="00ffee", airfield=None))
+    evs += [make_vessel_event(id=new_event_id(BASE + timedelta(minutes=10 + i)), port="FIHEL") for i in range(3)]
+    assert store.count_by("subject_airfield", None) == {}
+    store.append(evs)
+    assert store.count_by("subject_airfield", None) == {"EKCH": 2, "EBBR": 1}
+    assert store.count_by("subject_port", None) == {"FIHEL": 3}
+    late = EventFilter(since=BASE + timedelta(days=2))
+    assert store.count_by("subject_port", late) == {}
+    assert store.count_by("subject_airfield", EventFilter(airfield=["EKCH"])) == {"EKCH": 2}
+    with pytest.raises(ValueError):
+        store.count_by("type", None)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from contextlib import asynccontextmanager
 from typing import Annotated, Any
@@ -15,6 +16,7 @@ from mcp.types import CallToolResult, ImageContent, TextContent
 
 from seclayer.api.asgi_auth import AuthenticatedASGI as _AuthenticatedASGI
 from seclayer.api.routes import _baseline_series
+from seclayer.api.status import get_status_cached
 from seclayer.api.shared_views import compact_event_row, explain_event_text
 from seclayer.evidence.store import EvidenceIntegrityError, EvidenceNotFound, InvalidEvidenceUri, find_evidence
 from seclayer.filters import EventFilter
@@ -117,6 +119,14 @@ def mount_mcp(app: FastAPI) -> None:
             else:
                 blocks.append(TextContent(type="text", text=data.decode("utf-8")))
         return blocks
+
+    @mcp.tool()
+    async def get_status() -> Annotated[CallToolResult, dict]:
+        """Live snapshot of monitored airfields and ports: feed health, counts, baseline ratio, watchlisted vessels."""
+        status = await asyncio.to_thread(get_status_cached, app.state)
+        dump = status.model_dump(mode="json")
+        return CallToolResult(content=[TextContent(type="text", text=json.dumps(dump, separators=(",", ":")))],
+                              structuredContent=dump)
 
     sdk_app_inner = mcp.streamable_http_app()
     manager = mcp.session_manager

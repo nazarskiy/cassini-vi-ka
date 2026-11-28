@@ -16,6 +16,7 @@ from fastapi import FastAPI
 
 from seclayer.a2a_agent.parser import EXAMPLES, NeedInput, parse_message
 from seclayer.a2a_agent.watches import WatchLimitReached, WatchRegistry
+from seclayer.api.status import get_status_cached, status_text
 from seclayer.api.shared_views import compact_event_row, explain_event_text
 from seclayer.models import utcnow
 
@@ -71,6 +72,12 @@ class SeclayerExecutor(AgentExecutor):
                     return
                 await updater.add_artifact([new_text_part(explain_event_text(event)),
                                             new_data_part({"event": event.model_dump(mode="json")})], name="explanation")
+                await self._safe_terminal(updater.complete)
+            elif req.skill == "status":
+                # Data-part numbers come back as floats (protobuf Struct), e.g. aircraft_now 31.0.
+                status = await asyncio.to_thread(get_status_cached, self._app.state)
+                await updater.add_artifact([new_text_part(status_text(status)),
+                                            new_data_part(status.model_dump(mode="json"))], name="status")
                 await self._safe_terminal(updater.complete)
             elif self._registry is None:
                 await self._safe_terminal(updater.requires_input, updater.new_agent_message(

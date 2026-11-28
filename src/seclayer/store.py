@@ -300,6 +300,17 @@ class EventStore:
             return 0
         return _scan(files).filter(_filter_expr(flt)).select(pl.len()).collect().item()
 
+    def count_by(self, column: str, flt: EventFilter | None = None) -> dict[str, int]:
+        """Event counts per value of `subject_airfield` or `subject_port` (null values are skipped)."""
+        if column not in ("subject_airfield", "subject_port"):
+            raise ValueError("column must be subject_airfield or subject_port")
+        files = self._files()
+        if not files:
+            return {}
+        df = (_scan(files).filter(_filter_expr(flt)).filter(pl.col(column).is_not_null())
+              .group_by(column).agg(pl.len().alias("n")).collect())
+        return {k: int(n) for k, n in zip(df[column].to_list(), df["n"].to_list())}
+
     def latest_detected_at(self) -> datetime | None:
         files = self._files()
         if not files:

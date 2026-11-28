@@ -30,8 +30,8 @@ def public_base_url(settings: Settings) -> str:
     return f"http://{host}:{settings.port}"
 
 
-def _skill(id: str, name: str, description: str, examples: list[str]) -> AgentSkill:
-    return AgentSkill(id=id, name=name, description=description, tags=["events", "air"], examples=examples,
+def _skill(id: str, name: str, description: str, examples: list[str], tags: list[str] | None = None) -> AgentSkill:
+    return AgentSkill(id=id, name=name, description=description, tags=tags or ["events", "air"], examples=examples,
                       input_modes=_MODES_IN, output_modes=_MODES_OUT)
 
 
@@ -48,6 +48,10 @@ def build_agent_card(settings: Settings, *, watch_enabled: bool = False) -> Agen
         skills.append(_skill("watch", "Watch",
                              "Keep a task open and receive every new matching event as an artifact, by streaming or push notification.",
                              ["watch icao24 4b1814", '{"skill":"watch","filter":{"icao24":["00ffee"]}}']))
+    skills.append(_skill("status", "Live status",
+                         "Live snapshot of monitored airfields and ports: feed health, current counts, baseline ratio, "
+                         "watchlisted vessels, events in the last 24 h.",
+                         ["status", '{"skill":"status"}'], tags=["status", "air", "maritime"]))
     return AgentCard(
         name="Security Event Layer",
         description="Air-domain security events from ADS-B, checked against Copernicus imagery, served with evidence; deterministic, no LLM.",

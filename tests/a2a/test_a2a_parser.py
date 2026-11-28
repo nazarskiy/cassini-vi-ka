@@ -137,3 +137,54 @@ def test_filter_default_is_event_filter():
         assert isinstance(r.filter, EventFilter)
         assert r.filter == EventFilter()
     assert p(data={"skill": "explain_event", "id": EID}).filter is None
+
+
+def test_status_text_and_data():
+    for t in ("status", "STATUS", "Status"):
+        r = p(t)
+        assert r.skill == "status" and r.filter is None and r.event_id is None
+    assert p(data={"skill": "status"}).skill == "status"
+    for bad in ("status now",):
+        with pytest.raises(NeedInput, match="no arguments"):
+            p(bad)
+    for bad in ({"skill": "status", "limit": 5}, {"skill": "status", "filter": {}}):
+        with pytest.raises(NeedInput, match="no other fields"):
+            p(data=bad)
+    with pytest.raises(NeedInput, match="status"):
+        p(data={"skill": "nope"})
+
+
+def test_maritime_tokens():
+    r = p("watch mmsi 273272850")
+    assert r.skill == "watch" and r.filter.mmsi == ["273272850"]
+    r = p("events mmsi 273272850,273272851 last 2h")
+    assert r.filter.mmsi == ["273272850", "273272851"] and r.filter.since == NOW - timedelta(hours=2)
+    for bad in ("events mmsi 12345", "events mmsi abcdefghi", "events imo 123", "events at port FIH", "events at port",
+                "events port"):
+        with pytest.raises(NeedInput) as ei:
+            p(bad)
+        assert "Examples:" in str(ei.value)
+    assert "'12345' is not a 9-digit MMSI." in str(pytest.raises(NeedInput, p, "events mmsi 12345").value)
+    r = p("events at port FIHEL last 24h")
+    assert r.skill == "query_events" and r.filter.port == ["FIHEL"] and r.filter.airfield is None
+    assert r.filter.since == NOW - timedelta(hours=24)
+    assert p("events at port fihel").filter.port == ["FIHEL"]
+    assert p("events port FIHEL,FIHMN").filter.port == ["FIHEL", "FIHMN"]
+    r = p("events at EKCH")
+    assert r.filter.airfield == ["EKCH"] and r.filter.port is None
+    assert p("events type watchlist_vessel").filter.type[0].value == "watchlist_vessel"
+    assert p("events vessel").filter.type[0].value == "watchlist_vessel"
+    assert p("events watchlist").filter.type[0].value == "watchlist_flight"
+    assert p("events imo 9302139").filter.imo == ["9302139"]
+    assert p("events imo IMO9302139").filter.imo == ["9302139"]
+
+
+def test_new_examples_parse():
+    assert EXAMPLES[:3] == (
+        "events at EKCH last 24h",
+        "events type watchlist_flight icao24 00ffee limit 10",
+        "explain evt_01M8GTAMB0KNQHJ4Q3W2Z5X7YC",
+    )
+    assert EXAMPLES[-3:] == ("events at port FIHEL last 24h", "watch mmsi 273123456", "status")
+    for ex in EXAMPLES[-3:]:
+        p(ex)

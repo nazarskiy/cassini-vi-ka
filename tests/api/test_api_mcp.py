@@ -34,7 +34,7 @@ def test_mcp_protocol_and_tools(app, settings, seed):
                 async with ClientSession(read, write) as session:
                     await session.initialize()
                     tools = await session.list_tools()
-                    assert {t.name for t in tools.tools} == {"query_events", "get_event", "explain_event", "compare_to_baseline", "get_evidence"}
+                    assert {t.name for t in tools.tools} == {"query_events", "get_event", "explain_event", "compare_to_baseline", "get_evidence", "get_status"}
                     result = await session.call_tool("get_event", {"id": ev.id})
                     assert json.loads(result.content[0].text)["id"] == ev.id
                     query = await session.call_tool("query_events", {"type": "airport_disruption", "limit": 10})
@@ -149,3 +149,23 @@ def test_mcp_query_events_empty_returns_text_block(app, settings):
                     assert [b.text for b in result.content] == ["no events match the filter"]
                     assert result.structuredContent == {"result": []}
     asyncio.run(run())
+
+
+def test_get_status_tool(app, settings):
+    mount_mcp(app)
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with streamablehttp_client("http://127.0.0.1:8000/mcp", headers={"X-API-Key": settings.api_key.get_secret_value()},
+                                             httpx_client_factory=_factory(app)) as (read, write, _):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    return await session.call_tool("get_status", {})
+    result = asyncio.run(run())
+    assert not result.isError
+    body = json.loads(result.content[0].text)
+    assert set(body) == {"generated_at", "feeds", "airfields", "ports"}
+    assert result.structuredContent == body
+    from seclayer.api.status import get_status_cached
+    again = get_status_cached(app.state).model_dump(mode="json")
+    assert again == body  # same cache as REST
