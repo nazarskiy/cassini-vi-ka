@@ -27,8 +27,8 @@ On top of it, build a **watchlist-alerts app** that uses only the layer's public
 - **28 Nov** (at most 3 agents run at once):
   - Contract fully approved (schema, REST, webhooks, MCP). Plan and task board approved.
   - No RTL-SDR: the live feed comes from public APIs.
-  - T00–T04 and T08–T11 are implemented. Baseline suite verified with 408 passed and 2 optional real-data fixture skips.
-  - T05 replay and T13 alerts passed the Copenhagen integration check, including REST coverage evidence and signed alert deduplication. T06 backtest metrics are in implementation.
+  - T00–T06 and T08–T11 are implemented, along with the T13 alerts backend. Full suite verified with 474 passed and 2 optional real-data fixture skips.
+  - The Copenhagen replay passed the detector-to-alert integration check, including REST coverage evidence and signed webhook deduplication. The core benchmark scored one evaluable hit with a +30 minute onset offset. Munich and Brussels had no local replay data. No held-out control rate was measured.
   - Copenhagen replay data in `/tmp/cassini-ekch-backtest`: 24 of 36 planned slots fetched. The archive lacked all 12 requested 8 Sep slots, leaving 15 Sep as the only comparison week. T04 measured 1, 0 and 0 movements at 19:00–21:00 UTC on 22 Sep, versus 42, 43 and 37 the previous Monday.
   - CDSE credentials verified (token + catalog search OK, 28 Nov 00:10).
 
@@ -111,7 +111,7 @@ Approved 28 Nov.
 | T03 | Live ADS-B ingest from public APIs (adsb.lol, airplanes.live) by point/radius → same schema | T01 | T03 | done | 61 tests; smoke run vs adsb.fi LKPR: 14 rows |
 | T04 | Track segmentation + manoeuvre features: holding, go-around, diversion per airfield | T02 | T04 | done | T04a+T04b. The current replay detected 3 airframes holding and 3 diversions in the 18:00 UTC hour at EKCH on 22 Sep. |
 | T05 | `airport_disruption` detector: hourly metrics, hour-of-week baseline, score/confidence, event emission | T04 | [T05](specs/T05-airport-disruption.md) | done | 21 detector tests passed. Copenhagen replay emitted one event at 19:00–22:00 UTC with 0 movements vs 43 expected at the peak hour. Orchestrator bound the REST baseline reader to the configured data directory. |
-| T06 | Backtest: CPH, MUC, BRU/LGG, VNO closures → events + metrics (hit rate, signed onset difference, false alarms/day) | T05 | [T06](specs/T06-backtest.md) | approved | implementation follows T05. Report coverage and held-out control denominators. |
+| T06 | Backtest: CPH, MUC, BRU/LGG, VNO closures → events + metrics (hit rate, signed onset difference, false alarms/day) | T05 | [T06](specs/T06-backtest.md) | done | 12 tests passed. Core results in `/tmp/cassini-core-report`: 1 hit among 1 evaluable case and 2 excluded for missing data. |
 | T07 | Live runner: rolling-window detection on live feed → store → webhook dispatch | T03, T05, T09 | T07 | todo | |
 | T08 | OpenSanctions aircraft → watchlist table + `watchlist_flight` detector | T02 | T08 | done | real watchlist: 343 rows, 201 with icao24; synthetic replay XX-SYN01 + guard verified |
 | T09 | Evidence store: track GeoJSON + sha256, served files | T01 | T09 | done | 19 tests; golden sha256 reproduced |
