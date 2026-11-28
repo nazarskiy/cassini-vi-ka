@@ -204,7 +204,7 @@ Approved 28 Nov.
 | T18 | Schema v1 core: domain `maritime`, `watchlist_vessel`, subject mmsi/imo/name/flag/port, store columns (old files still read), EventFilter domain/port/mmsi/imo through REST/MCP/A2A filter parsing | – | [T18](specs/T18-schema-v1.md) | spec | §4.5 |
 | T19 | Site registry (`data/sites.json`), airfield catalog (OurAirports) + port catalog, REST airfields/ports GET/POST/DELETE/catalog | T18 | [T19](specs/T19-site-registry.md) | review | §4.5 |
 | T20 | Live runner + detectors use the registry (dynamic airfield set, no restart) | T19 | T20 | todo | |
-| T21 | Live AIS ingest (Digitraffic) → vessel-state Parquet + static metadata | – | [T21](specs/T21-ais-ingest.md) | implementing | |
+| T21 | Live AIS ingest (Digitraffic) → vessel-state Parquet + static metadata | – | [T21](specs/T21-ais-ingest.md) | done | 71 tests. Smoke vs Digitraffic: 1081 positions + 968 static rows first poll; incremental `from` ~515 rows/cycle; status `data/status/ais_ingest.json` |
 | T22 | Vessel watchlist (OpenSanctions maritime: sanction + shadow fleet) | – | [T22](specs/T22-vessel-watchlist.md) | done | 32 tests. Real build: 5795 rows / 5772 entities (4876 sanction, 896 shadow); GEFEST (mmsi 273272850) matches. `data/vessel_watchlist.parquet` built here |
 | T23 | `watchlist_vessel` detector + port status computation | T18, T19, T21, T22 | T23 | todo | |
 | T24 | Live runner maritime loop, vessel demo replay, `GET /v1/status`, MCP `get_status`, A2A text additions | T20, T23 | T24 | todo | |
