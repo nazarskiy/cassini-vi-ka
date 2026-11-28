@@ -171,7 +171,7 @@ def get_baselines(
     state = request.app.state
     source = state.baselines
     if source is None:
-        source = default_baseline_source()
+        source = default_baseline_source(state.settings.data_dir)
         if source is None:
             raise err(501, "baselines_unavailable", "baseline series not available")
         state.baselines = source

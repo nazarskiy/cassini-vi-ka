@@ -1,5 +1,5 @@
 # T05 `airport_disruption` detector and baseline series
-Status: draft
+Status: done
 Brief: Turn T04's hourly features per airfield into `airport_disruption` events (CLAUDE.md §4.2) by comparing each hour with the same hours on the previous N same weekdays; serve both the backtest (T06, T02 history) and the live runner (T07, rolling windows); persist the hourly baseline series that REST `/v1/baselines` serves.
 
 **Size and split (about 2.25 h in total, so two tasks):**
@@ -69,23 +69,25 @@ class BaselineConfig:
     metrics: tuple[MetricSpec, ...] = METRICS
     # __post_init__: ValueError if weeks < 1, any frac outside (0, 1], metrics empty
 
-BASELINE_SCHEMA: dict[str, pl.DataType] = {   # one row per (airfield, metric, target hour)
+BASELINE_SCHEMA: dict[str, pl.DataType] = {   # one row per (airfield, metric, window_days, target hour)
     "airfield": String, "metric": String, "t": Datetime("ms","UTC"),   # hour start
     "observed": Float64,      # null when the hour is not complete (and not an accepted partial tail)
-    "expected": Float64,      # median of valid baseline samples (scaled by covered_frac for a flow metric on a partial hour); null if n_baseline == 0
-    "ratio": Float64,         # observed / expected; null iff expected is null OR expected == 0
-    "lam_ref": Float64,       # max(expected, lam_floor), unscaled; null if expected is null
+    "expected": Float64,      # median of valid samples; partial flow metrics scale by covered_frac, stock metrics remain unscaled
+    "ratio": Float64,         # null iff observed is null OR expected is null OR expected == 0
+    "lam_ref": Float64,       # max(full_expected, lam_floor); partial flow test rate multiplied by covered_frac
     "n_baseline": Int32,      # valid samples used (0..weeks)
     "weeks": Int32,
     "surprise": Float64,      # -log10(p) in the metric's direction, capped at SURPRISE_CAP; null if not eligible or no baseline
     "eligible": Boolean,      # data quality ok (complete or accepted partial tail, control passed, n_baseline >= 1)
-    "reason": String,         # null if eligible, else "incomplete" | "outage" | "no_baseline"
+    "reason": String,         # null if eligible; otherwise exactly "incomplete" | "outage" | "no_baseline" | "control_unavailable" (schema/validator accepts all four)
     "testable": Boolean,      # false for a drop metric when expected < min_expected
     "partial": Boolean,       # evaluated tail hour with covered_frac < min_covered_frac
     "control_basis": String,  # "ground" | "enroute" | "none"
     "dst_mismatch": Boolean,  # any used baseline sample had a different local UTC offset from the target hour
     "covered_frac": Float64,
     "window_days": Int32,     # 7 * weeks
+    "ground_level": Float64,  # control reference used
+    "baseline_samples": List(Struct({"t": Datetime("ms","UTC"), "source": String})), # exact valid baseline rows used
     "computed_at": Datetime("ms","UTC"),
 }
 HOURLY_STORE_SCHEMA: dict[str, pl.DataType]   # HOURLY_SCHEMA + {"source": String ("history" | "live"), "computed_at": Datetime("ms","UTC")}
@@ -111,14 +113,15 @@ class HourlyFeatureStore:
     def from_data_dir(cls, data_dir: Path) -> "HourlyFeatureStore": ...     # <data_dir>/features/hourly
     def upsert(self, hourly: pl.DataFrame, *, source: str, computed_at: datetime | None = None, only_complete: bool = True) -> int: ...
     def read(self, airfield: str, start: datetime, end: datetime) -> pl.DataFrame: ...   # HOURLY_SCHEMA (no extra cols), hours in [start, end), sorted
+    def read_with_provenance(self, airfield: str, start: datetime, end: datetime) -> pl.DataFrame: ... # HOURLY_SCHEMA + source + computed_at, same stored rows
 
 class BaselineSeriesStore:
-    """<root>/airfield=<ICAO>.parquet, BASELINE_SCHEMA, unique on (metric, t); same locking and atomic replace."""
+    """<root>/airfield=<ICAO>.parquet, BASELINE_SCHEMA, unique on (metric, window_days, t); same locking and atomic replace."""
     def __init__(self, root: Path) -> None: ...
     @classmethod
     def from_data_dir(cls, data_dir: Path) -> "BaselineSeriesStore": ...    # <data_dir>/baselines/series
     def upsert(self, series: pl.DataFrame) -> int: ...
-    def read(self, airfield: str, metric: str, since: datetime, until: datetime) -> pl.DataFrame: ...   # BASELINE_SCHEMA rows, since <= t <= until
+    def read(self, airfield: str, metric: str, since: datetime, until: datetime, *, window_days: int = BASELINE_WINDOW_DAYS) -> pl.DataFrame: ... # rows filtered by window_days
 
 def read_baseline_series(airfield: str, metric: str, since: datetime, until: datetime, *, data_dir: Path | None = None) -> pl.DataFrame:
     """The reader api/baseline_source.py expects (BaselineReader.__call__(airfield, metric, since, until)); data_dir defaults to
@@ -127,7 +130,7 @@ def read_baseline_series(airfield: str, metric: str, since: datetime, until: dat
     are gaps in the chart, never zeros). Unknown airfield/metric or no file: empty frame with the same schema. Never raises for
     missing data."""
 ```
-`seclayer.api.baseline_source.default_baseline_source()` then returns `BaselineSource(read_baseline_series, BASELINE_WINDOW_DAYS)`. **Conflict to resolve:** T11's spec text says `BASELINE_WINDOW_DAYS: int (90)`; the orchestrator decision here is 14. T11's tests inject a stub with 90, so nothing breaks; the T11 spec text is stale. If a run uses `weeks != 2`, the served `window_days` stays 14 (constant), while each event carries the real `7 * weeks` in `baseline.window_days`.
+`seclayer.api.baseline_source.default_baseline_source()` then returns `BaselineSource(read_baseline_series, BASELINE_WINDOW_DAYS)`. **Conflict to resolve:** T11's spec text says `BASELINE_WINDOW_DAYS: int (90)`; the orchestrator decision here is 14. T11's tests inject a stub with 90, so nothing breaks; the T11 spec text is stale. Only rows computed with default 14-day window are served by REST. Alternate-window rows coexist internally and events carry their actual `7 * weeks` window.
 
 ### disruption.py (T05a)
 ```python
@@ -147,7 +150,7 @@ class DisruptionConfig:
     base_floor: float = 0.50             # c_base = base_floor + (1 - base_floor) * clip((n_valid - 1) / (full_baseline_weeks - 1), 0, 1)
     full_baseline_weeks: int = 4
     agree: tuple[float, float, float] = (0.60, 0.80, 1.00)   # c_agree by number of agreeing metrics: 1, 2, >= 3
-    control_factor: dict[str, float] = {"ground": 1.00, "enroute": 0.85, "none": 0.70}
+    control_factor: dict[str, float] = {"ground": 1.00, "enroute": 0.85} # none is ineligible
     dst_factor: float = 0.85             # if any flagged hour has dst_mismatch
     partial_factor: float = 0.80         # if the run includes an evaluated partial tail hour
     single_hour_factor: float = 0.85     # c_dur when n_hours == 1
@@ -161,7 +164,7 @@ class Role(StrEnum): flag = "flag"; support = "support"; cont = "continue"     #
 @dataclass(frozen=True)
 class MetricHit:
     metric: str; hour: datetime; observed: float; expected: float; ratio: float | None
-    surprise: float; severity: float; role: Role; n_baseline: int
+    surprise: float; severity: float; role: Role; is_flag: bool; is_support: bool; is_continue: bool; n_baseline: int
 
 @dataclass(frozen=True, eq=False)
 class Candidate:
@@ -169,8 +172,8 @@ class Candidate:
     start: datetime            # first hour start (UTC)
     end: datetime              # last hour start + 1 h, clipped to `window_end` when given (live)
     hours: tuple[datetime, ...]            # every hour of the run, in order, quiet bridge hours included
-    primary: MetricHit         # max severity over hits with role >= continue; ties by METRICS order
-    supporting: tuple[MetricHit, ...]      # peak hit (max surprise) of each other metric that reached `support` in the run
+    primary: MetricHit         # max severity among seed/continuation hits; ties by METRICS order then earliest hour
+    supporting: tuple[MetricHit, ...]      # peak support-or-stronger hit of each other metric, METRICS order
     n_hours: int; n_baseline_min: int; weeks: int
     min_covered_frac: float; partial_tail: bool; dst_mismatch: bool
     control_basis: str         # worst basis over flagged hours: "none" < "enroute" < "ground"
@@ -212,7 +215,8 @@ class DisruptionRunReport:
     inserted: int
     events: list[Event]
     skipped: dict[str, str]            # ICAO -> "no_data" | "no_baseline"
-    series_rows: int                   # BASELINE_SCHEMA rows written (0 when dry_run / persist False)
+    series_rows: int                   # BASELINE_SCHEMA rows persisted (0 when dry_run / persist False)
+    series: pl.DataFrame = field(default_factory=lambda: pl.DataFrame(schema=BASELINE_SCHEMA)) # evaluated BASELINE_SCHEMA rows in memory, including ineligible diagnostics
 
 def other_monitored(airfield: Airfield) -> list[Airfield]: ...      # MONITORED minus the field; ALWAYS passed as other_airfields to T04
 
@@ -239,11 +243,11 @@ def prepare_baseline(data_dir: Path, airfield: str, for_start: datetime, for_end
     data_intervals, other_airfields) and upsert the COMPLETE hours with source "history". Hours already in the HourlyFeatureStore
     are skipped unless force. Returns hours written. Never fetches anything: T02 `fetch --date --slots` must have run."""
 
-def run_backtest_event(event: GroundTruthEvent, *, data_dir: Path, store: EventStore, weeks: int = DEFAULT_BASELINE_WEEKS,
+def run_backtest_event(event: GroundTruthEvent, *, data_dir: Path, store: EventStore | None = None, weeks: int = DEFAULT_BASELINE_WEEKS,
                        pad_hours: float = 1.0, track_config: TrackConfig = DEFAULT_CONFIG, config: DisruptionConfig = DisruptionConfig(),
                        evidence: EvidenceWriter | None = None, with_chips: bool = False, copernicus: CopernicusClient | None = None,
                        run_id: str | None = None, detected_at: datetime | None = None, dry_run: bool = False,
-                       bypass_guard: bool = False) -> DisruptionRunReport: ...                      # used by T06
+                       bypass_guard: bool = False) -> DisruptionRunReport: ...  # T06 may pass no store with dry_run=True
 
 def run_window(states: pl.DataFrame | pl.LazyFrame, now: datetime, *, store: EventStore, data_dir: Path,
                airfields: Sequence[str] | None = None, lookback: timedelta = timedelta(hours=6),
@@ -268,40 +272,38 @@ For a target hour `h` of airfield `A` the baseline samples are the HOURLY rows o
 Metric to column map (the public name is `X_per_hour`, the value is a count in that UTC hour): `movements_per_hour` = `movements` (arrivals + departures), `holds_per_hour` = `aircraft_holding` (distinct aircraft holding in the hour, the stock the Contract summary quotes), `diversions_per_hour` = `diversions`, `go_arounds_per_hour` = `go_arounds`.
 
 ### 2. Expected zero and the ratio
-`ratio = observed / expected` if `expected > 0`, else null; **`ratio is null` iff `expected == 0`** (or expected is null), so `Baseline` (T01) always validates. The test never divides by `expected`: it uses `lam_ref = max(expected, lam_floor)` (floors in `METRICS`), so a spike from a baseline of 0 is still scored (3 holds against 0 expected is evaluated against `lam_ref = 0.25`).
+For diagnostics, `ratio = observed / expected` only when observed is non-null and expected > 0; otherwise null. Therefore ratio is null iff observed is null OR expected is null/zero. Never pass a null observed value to `Event`. The Poisson test uses the documented `lam_ref`, including partial flow scaling.
 
 ### 3. Eligibility and the coverage control (T04 note 6 and Review round 2 note 6)
 Per airfield, once per call: `ground_level = median(n_samples_ground)` over the `complete` rows of `history` (any hour of day; ground rows are closure-invariant: parked aircraft and vehicles keep transmitting). Control for a target hour, first usable rule wins:
-1. `ground_level >= ground_min_level (20)`: `control_basis = "ground"`; passes iff `n_samples_ground >= ground_min_frac (0.5) * ground_level`.
-2. else if `expected_enroute >= enroute_min_expected (20)` (median `n_samples_enroute` of the valid samples): `"enroute"`; passes iff `n_samples_enroute >= enroute_min_frac (0.25) * expected_enroute`. The 0.25 is deliberately low: on the 22 Sep EKCH closure the T04 reviewer measured enroute rows at 0.40 to 0.73 of normal, because traffic is re-routed.
-3. else `"none"` (control unavailable): passes; confidence takes `control_factor["none"]`.
+1. `ground_level >= ground_min_level (20)`: `control_basis = "ground"`; complete targets pass iff `n_samples_ground >= ground_min_frac (0.5) * ground_level`; accepted partial targets compare against `ground_min_frac * ground_level * covered_frac` because their counters cover only the exposure fraction.
+2. else if `expected_enroute >= enroute_min_expected (20)` (median `n_samples_enroute` of valid samples): `"enroute"`; complete targets pass iff `n_samples_enroute >= enroute_min_frac (0.25) * expected_enroute`; accepted partial targets compare against `enroute_min_frac * expected_enroute * covered_frac`. The 0.25 is deliberately low: on the 22 Sep EKCH closure the T04 reviewer measured enroute rows at 0.40 to 0.73 of normal, because traffic is re-routed.
+3. else `"none"` (control unavailable): target is ineligible with `reason="control_unavailable"`; retain diagnostic rows, but they cannot flag, support, continue, bridge, or enter a candidate. A zero ground-control reference is unavailable.
 
-A target hour is **eligible** iff (`complete`, or it is an accepted partial tail, see 4) and the control passes and `n_baseline >= 1`. Otherwise `eligible = false`, `observed = null`, `surprise = null`, `reason = "incomplete"` (not complete), `"outage"` (control failed) or `"no_baseline"`. Ineligible hours never raise events and break runs (no bridging across them): "no data" is not "closed".
+A target hour is eligible iff complete (or accepted partial tail), a usable control passes, and `n_baseline >= 1`. Preserve observed on control-unavailable diagnostic rows; set it null only when target coverage is incomplete/unaccepted. Ratio is null iff observed is null or expected is null/zero. Ineligible hours break runs.
 
 ### 4. Partial tail (live)
-With `allow_partial_tail=True` only the LAST hour of `target` (by `hour`) may be evaluated while `complete == false`, if `covered_frac >= partial_min_frac (0.5)`; then `partial = true` and, for flow metrics, `expected = median * covered_frac` (stock metric `holds_per_hour` unscaled); `lam_ref` stays the unscaled floor-ed rate times `covered_frac` for flow metrics (that is `lam_ref = max(median, lam_floor) * covered_frac`). Backtests use `allow_partial_tail=False`. `Candidate.end` is `min(last_hour + 1 h, window_end)` so an event never ends in the future.
+With `allow_partial_tail=True` only the last target hour may be evaluated incomplete when `covered_frac >= 0.5`. For flow metrics, set diagnostic `expected = full_expected * covered_frac` (the covered-hour norm), so observed, expected, Event baseline and REST series are exposure-comparable; stocks remain unscaled. Preserve `lam_ref = max(full_expected, lam_floor) * covered_frac` for flow metrics and `max(full_expected, lam_floor)` for stocks. For flow drops, testability and max-fraction checks use the scaled `expected`: require `expected >= min_expected`, and compare observed with `max_frac * expected`. Backtests disallow partial tails. Candidate end is clipped to window_end.
 
 ### 5. The test (surprise)
 `surprise(spec, observed, lam_ref, n_baseline)` as in Interfaces: Poisson tail with `infl = 1 + 1/n_baseline` (1.5 for two weeks, 2.0 for one). Spike: `p = P(X >= observed | lam_ref * infl)` (conservative: a larger rate). Drop: `p = P(X <= observed | lam_ref / infl)` (conservative: a smaller rate). `surprise = -log10(max(p, 1e-12))`. Reference values (hand-checked, weeks = 2): `spike(3 vs 0) = 2.18`, `spike(2 vs 0) = 1.26`, `spike(4 vs 0) = 3.21`, `spike(6 vs 0) = 5.55`, `drop(0 vs 38) = 11.0`, `drop(1 vs 34) = 8.47`, `drop(0 vs 12) = 3.47`, `drop(0 vs 5) = 1.45`, `drop(17 vs 30) = 0.53`.
 
-Per eligible hour and metric the **role** (strongest that holds):
-- spike metric: `flag` iff `observed >= min_obs_flag` and `surprise >= flag_surprise`; `support` iff `observed >= min_obs_support` and `surprise >= support_surprise`; `continue` iff `observed >= min_obs_support` and `surprise >= continue_surprise`;
-- drop metric: only if `testable` (`expected >= min_expected`, 6 movements per hour) and `observed <= max_frac * expected` (0.5): `flag` iff `surprise >= 4.0`; `support` and `continue` iff `surprise >= 2.0`.
-Severity `sev = min(1, surprise / surprise_full)`. All thresholds are hand-set priors, not tuned; T06 sweeps them (they are fields, not literals). Multiple testing: about 700 hour-metric tests per day over 7 airfields; the `flag` p-values (1e-3 for spikes, 1e-4 for drops) plus the minimum counts keep the expected false flags well under one per day; T06 reports the measured false-alarm rate on baseline days.
+Per eligible hour and metric compute independent booleans `is_flag`, `is_support`, `is_continue`; the `role` field is only the strongest display label. For spikes, flag iff observed/surprise meet `min_obs_flag`/`flag_surprise`, support iff they meet `min_obs_support`/`support_surprise`, and continue iff they meet `min_obs_support`/`continue_surprise`. For drops, testability requires applicable expected exposure >= `min_expected` (6) and observed <= `max_frac` (0.5) times that exposure; flag at surprise >= 4, support and continue at surprise >= 2. For partial flow metrics, the applicable and diagnostic expected is `full_expected * covered_frac`; the Poisson reference separately uses `max(full_expected, lam_floor) * covered_frac`. A 1.26 surprise hold is support=true and continue=false: it contributes to support/agreement but cannot extend hysteresis.
+Severity `sev = min(1, surprise / surprise_full)`. All thresholds are frozen defaults for this detector version, not tuned on the held-out evaluation period. T06 evaluates them on its specified control and event windows; it does not sweep thresholds or revise defaults from held-out results. Multiple-testing rates are reported using T06’s designated held-out control windows.
 
 ### 6. Runs and merging
 Per airfield, over hours in order:
 1. **Seeds:** hours with at least one `flag` metric.
-2. **Hysteresis:** from each seed extend to the adjacent earlier and later hours (step 1 h) that are eligible and have at least one metric with role `>= continue`; repeat until no hour is added. This fixes the late-end bias of a strict threshold (the evening tail of a closure has a low norm).
+2. **Hysteresis:** from each seed extend to the adjacent earlier and later hours (step 1 h) that are eligible and have at least one `is_continue` hit; repeat until no hour is added. This fixes the late-end bias of a strict threshold (the evening tail of a closure has a low norm).
 3. **Quiet bridge:** an eligible hour is *quiet* iff it has no role, `movements_per_hour` is not testable (`expected < 6`) and observed movements `< 6`. Up to `bridge_hours (2)` consecutive quiet hours between two active hours are included in the run; quiet hours are never added at the run edges.
 4. Adjacent runs separated by anything else stay separate events.
 Closures at hours whose norm is below 6 movements per hour are invisible by design (state it on the metrics slide: "we cannot detect a closure of an airfield that is quiet anyway").
 
 ### 7. Candidate
 - `start` = first run hour; `end` = last run hour + 1 h clipped to `window_end`; `n_hours = len(hours)` (bridge hours included).
-- `primary` = the hit with the largest `severity` among hits with role `>= continue` over all run hours and metrics (ties: `METRICS` order); `expected`/`observed`/`ratio` are those of the peak hour for that metric, `n_baseline` of that hour. So `Event.baseline.metric` is the single most anomalous metric (`observed`, `expected`, `ratio` of its peak hour, `window_days = 7 * weeks`).
-- `supporting` = for each other metric, the peak-surprise hit with role `>= support`.
-- `n_baseline_min` = min `n_baseline` over run hours (eligible ones); `min_covered_frac`; `partial_tail` = any run hour `partial`; `dst_mismatch` = any flagged-or-continued hour `dst_mismatch`; `control_basis` = weakest basis over the run's active hours (`none` < `enroute` < `ground`).
+- `primary` = largest severity among seed/continuation hits; ties by `METRICS` order then earliest hour; `expected`/`observed`/`ratio` are those of the selected hit, `n_baseline` of that hour. So `Event.baseline.metric` is the single most anomalous metric (`observed`, `expected`, `ratio` of its peak hour, `window_days = 7 * weeks`).
+- `supporting` = each other metric’s peak-surprise support-or-stronger hit, ordered by `METRICS`.
+- `n_baseline_min` = min `n_baseline` over run hours (eligible ones); `min_covered_frac`; `partial_tail` = any run hour `partial`; `dst_mismatch` = any flagged-or-continued hour `dst_mismatch`; `control_basis` = weakest usable basis over active hours (`enroute` < `ground`); `none` cannot enter a candidate.
 
 ### 8. Score (how unusual)
 ```
@@ -315,7 +317,7 @@ Defaults: 0.20, 0.55, 0.15, 0.10, `duration_full_hours = 4`. A bare-threshold si
 cov       = min_covered_frac over the run's active hours (1.0 when every hour is complete)
 c_base    = base_floor + (1 - base_floor) * clip((n_baseline_min - 1) / (full_baseline_weeks - 1), 0, 1)     # 1 wk 0.50, 2 wk 0.667, 3 wk 0.833, 4 wk 1.0
 c_agree   = agree[min(n_agree, 3) - 1], n_agree = 1 + n_support     # 0.60 / 0.80 / 1.00
-c_control = control_factor[control_basis]                           # ground 1.00, enroute 0.85, none 0.70
+c_control = control_factor[control_basis]                           # ground 1.00, enroute 0.85; none is ineligible
 c_dst     = dst_factor (0.85) if dst_mismatch else 1.0
 c_partial = partial_factor (0.80) if partial_tail else 1.0
 c_dur     = single_hour_factor (0.85) if n_hours == 1 else 1.0
@@ -334,7 +336,7 @@ With a two-week baseline the ceiling is therefore about 0.67 even for a textbook
   followed by `"; "` and the supporting hits in short (`"3 aircraft holding, 2 diversions"`, peak observed values, in `METRICS` order) and `". Baseline: same hours on the previous {weeks} same weekdays."`; `" (partial hour)"` appended if `partial_tail`.
 - **Evidence** (all objects written to the store before the event is returned; ids are renumbered with `number_evidence` at the end):
   1. `track` (if `evidence` and `states` and `manoeuvres` given): `put_track_geojson(select_track_states(...), source=<most common state source>, captured_at=detected_at, max_points=TRACK_MAX_POINTS)`. An empty selection or `EmptyTrackError`: omitted with a warning (an event with no hold, diversion or go-around has no track).
-  2. `coverage` (always when `evidence` is given): `put_json(coverage_payload(...), kind=coverage, source=<same>, captured_at=detected_at)`. Payload (canonical JSON): `schema "airport_disruption_coverage@1"`, `airfield`, `window {start, end}`, `weeks`, `baseline_weeks_used` (list of the baseline hour timestamps per run hour), `baseline_sources` (`history` / `live`), `control_basis`, `ground_level`, per-hour table (`hour`, per metric `observed`, `expected`, `surprise`, `role`, `n_baseline`, plus `covered_frac`, `complete`, `n_samples`, `n_samples_ground`, `n_samples_enroute`, `partial`, `dst_mismatch`), the config thresholds that applied, and a fixed `limits` list: thin baseline (N weeks), UTC-aligned baseline (one local hour off across DST changes), heatmap 10 s decimation vs live 15 s polling and different feeder coverage, closures at hours with a norm below 6 movements per hour are invisible, hour-grid time resolution (about +-1 h), overlapping EBBR/EBLG radii.
+  2. `coverage` (always when `evidence` is given): `put_json(coverage_payload(...), kind=coverage, source=<same>, captured_at=detected_at)`. Payload (canonical JSON): `schema "airport_disruption_coverage@1"`, `airfield`, `window {start, end}`, `weeks`, `baseline_weeks_used` (per hour/metric exact timestamps and sources copied from Candidate.detail.baseline_samples; never reconstruct), `baseline_sources` derived from those rows, `control_basis`, `ground_level`, per-hour table (`hour`, per metric `observed`, `expected`, `surprise`, `role`, `n_baseline`, plus `covered_frac`, `complete`, `n_samples`, `n_samples_ground`, `n_samples_enroute`, `partial`, `dst_mismatch`), the config thresholds that applied, and a fixed `limits` list: thin baseline (N weeks), UTC-aligned baseline (one local hour off across DST changes), heatmap 10 s decimation vs live 15 s polling and different feeder coverage, closures at hours with a norm below 6 movements per hour are invisible, hour-grid time resolution (about +-1 h), overlapping EBBR/EBLG radii.
   3. `image_chip` x 2 (optional): `chips` passed in by the runner, `chips_to_evidence(chips)`. The runner calls `fetch_chips(ev_store, when=cand.start, airfield=A, client=copernicus)` AFTER the guard and BEFORE `build_event`/`append` (it degrades to `[]`; never raises for network problems). Off by default (`with_chips=False`, CLI `--chips`).
   Order: track, coverage, chip image, chip sidecar; renumbered `ev1..evN`.
 - `provenance = Provenance(detector="airport_disruption@0.1", run_id, sources=...)`: one `Source` per name in `source_names` (the distinct `source` values of the states used; licenses from `SOURCE_LICENSES`, unknown names `"unstated"`, `retrieved_at = detected_at`), plus the baseline sources (`history` maps to `adsb.lol-history`, `live` to the live names already listed), plus `copernicus_source(chips)` if chips exist.
@@ -353,11 +355,11 @@ For `k` in `1..weeks`: `win = [for_start - 7k d, for_end - 7k d)`; `intervals = 
 
 ### 13. `run_backtest_event` (T06)
 1. `pad_b = event.pad_before_h if not None else pad_hours`, likewise after; `start = floor_hour(event.start - pad_b)`, `end = ceil_hour(event.end + pad_a)`.
-2. `A = event.airfield`; `prepare_baseline(data_dir, A, start, end, weeks=weeks, ...)` (skipped with `dry_run`? No: it only writes the cache of hourly features, which is allowed in a dry run; `dry_run` skips event, evidence, series and any store writes except this cache; the CLI documents it).
+2. `A = event.airfield`; Read cached baseline hours; compute uncached T04 history features into memory and combine them. This performs no writes in dry-run.
 3. Target features: `intervals = data_intervals(data_dir, A, start, end)`; if empty: `skipped[A] = "no_data"`, return. `res = compute_airfield_features(scan_history(...), MONITORED[A], start=start, end=end, data_intervals=intervals, other_airfields=other_monitored(...), keep_points=False)`.
 4. `history = HourlyFeatureStore.read(A, start - 7*weeks d, end - 7 d)`; `series = build_baseline_series(res.hourly, history, config=config.baseline, allow_partial_tail=False)`. If every target row has `reason == "no_baseline"`: `skipped[A] = "no_baseline"`.
-5. Persist unless `dry_run`: `BaselineSeriesStore.upsert(series)`; `HourlyFeatureStore.upsert(res.hourly, source="history")`.
-6. `cands = find_candidates(series, config)`; drop `confidence < min_confidence`; guard (`bypass_guard`).
+5. Only when not dry-run, upsert computed baseline features, target features, and series. Dry-run writes no disk artifacts and reuses cached rows.
+6. Keep `series` on the report for T06 scoring (including ineligible diagnostic rows); `cands = find_candidates(series, config)`; drop `confidence < min_confidence`; guard (`bypass_guard`).
 7. For each kept candidate: states (`scan_history(...)` filtered to `[cand.start - TRACK_PAD, cand.end]`, collected once and only if there are kept candidates), chips if `with_chips`, `build_event(..., manoeuvres=res.manoeuvres, hourly=res.hourly, ...)`.
 8. `link_related`, `store.append(events)` (not on `dry_run`), return the report. `run_id` default `backtest-{now:%Y%m%dT%H%M%S}`.
 `run_backtest_event` handles one ground-truth event, so T06 loops over events; EBBR and EBLG are separate calls and link via `related` only if both run in one process (T06's concern).
@@ -373,7 +375,7 @@ For each airfield in `airfields` (default all `MONITORED`):
 T07 owns the loop, the poller, `data_intervals` from poller uptime, and the webhook dispatch of the returned `report.events`. The live latency of a closure is the time to the first evaluable partial hour (at least 30 minutes of data in the current hour) plus the poll interval.
 
 ### 15. CLI
-`python -m seclayer.detectors.airport_disruption backtest --events core [--ground-truth PATH] [--data-dir PATH] [--weeks 2] [--pad-hours 1.0] [--chips] [--no-evidence] [--dry-run] [--allow-repeat] [--run-id ID]` and `prepare-baseline --airfield EKCH --start ISO --end ISO [--weeks 2] [--force] [--data-dir PATH]` (prepares the baseline for the hours `[start, end)`). `--events` uses `select_events` (`core`, `all`, or comma-separated ids; default ground truth `DEFAULT_GROUND_TRUTH`). `--dry-run` prints each event as JSON (`model_dump_json`) and writes no events, evidence or series. Per event it prints `event=<id> airfield=<A> candidates=N suppressed_low_conf=N suppressed_guard=N inserted=N skipped=<reason|->` and per inserted event one `summary:` line. Exit codes: 0 success (including zero events), 2 bad arguments or ground truth or unknown event id, 3 every selected event was skipped for `no_data` (message: run `python -m seclayer.ingest.history fetch --events ...` first).
+`python -m seclayer.detectors.airport_disruption backtest --events core [--ground-truth PATH] [--data-dir PATH] [--weeks 2] [--pad-hours 1.0] [--chips] [--no-evidence] [--dry-run] [--allow-repeat] [--run-id ID]` and `prepare-baseline --airfield EKCH --start ISO --end ISO [--weeks 2] [--force] [--data-dir PATH]` (prepares the baseline for the hours `[start, end)`). `--events` uses `select_events` (`core`, `all`, or comma-separated ids; default ground truth `DEFAULT_GROUND_TRUTH`). `--dry-run` computes missing baseline features into memory, reuses cached rows, prints JSON, and leaves disk unchanged: no cache/series/event/evidence writes and no chip requests. Per event it prints `event=<id> airfield=<A> candidates=N suppressed_low_conf=N suppressed_guard=N inserted=N skipped=<reason|->` and per inserted event one `summary:` line. Exit codes: 0 success (including zero events), 2 bad arguments or ground truth or unknown event id, 3 every selected event was skipped for `no_data` (message: run `python -m seclayer.ingest.history fetch --events ...` first).
 
 ## Data examples
 **Expected counts below are illustrative** (the T04 prototype table has 30-minute slots; hourly values here are doubled-slot estimates and the real numbers come from T06's run).
@@ -416,7 +418,7 @@ Resulting event (chips off; ids and hashes illustrative):
 **`/v1/baselines?airfield=EKCH&metric=movements_per_hour&since=2025-09-22T17:00:00Z&until=2025-09-22T22:00:00Z`** is served from `read_baseline_series` as rows `(t, observed, expected, ratio)`: `17:00 31/30/1.033`, `18:00 17/30/0.567`, `19:00 1/34/0.029`, `20:00 0/38/0.0`, `21:00 0/12/0.0`, `22:00 0/5/0.0`; an incomplete hour (for example a missing T02 slot) is absent, not 0.
 
 ## Errors and edge cases
-- Naive datetimes, missing HOURLY_SCHEMA columns, `weeks < 1`: `ValueError`. Empty `target`: empty series, no candidates. Empty `history`: every row `no_baseline`.
+- Naive datetimes, missing HOURLY_SCHEMA columns, `weeks < 1`: `ValueError`. Empty `target`: empty series, no candidates. Empty `history`: every row `no_baseline`. A target with control basis `none` keeps its observed diagnostic values but is ineligible.
 - **DST:** baselines are aligned in UTC (T02 note). `dst_mismatch` flags samples whose airfield-local UTC offset differs from the target hour's (`zoneinfo`, `AIRFIELD_TZ`); it only lowers confidence (0.85) and is listed in the coverage evidence. It does not realign. This hits EBBR 4 Nov (21 Oct is CEST) and EYVI 30 Oct. Stated as a limit.
 - **Overlapping EBBR/EBLG radii:** T05 always passes the other monitored fields to T04 (`other_monitored`), which guards diversions; `unique_aircraft` and `n_samples` are shared across the two fields and are never added. The two events are linked via `related`.
 - **History vs live baseline:** the history frames are the 10 s decimated adsb.lol heatmap (volunteer feeders only); live is 15 s from aggregator APIs. Level differences (especially in `n_samples`, holds) are possible. `movements` and the ground control are the robust metrics; the coverage evidence lists `baseline_sources`; T06 should compare history vs live on one overlapping day.
@@ -442,24 +444,24 @@ Constants: `H = datetime(2025, 9, 22, 17, tzinfo=UTC)` (hours 17..22 as the exam
 1. `[a] test_baseline_median_ratio_and_zero_expected`: two weeks `[30, 34]` give `expected 32`, `n_baseline 2`, `window_days 14`; observed 16 gives `ratio 0.5`; weeks `[0, 0]` give `expected 0.0` and `ratio is None` and `Baseline(**row)` validates; weeks `[0, 1]` give `expected 0.5`, ratio observed/0.5. Invariant `(ratio is None) == (expected is None or expected == 0)` over the whole series.
 2. `[a] test_poisson_and_surprise_reference_values`: `poisson_sf(3, 0.375)` is 0.00665 (+-1e-5), `poisson_cdf(0, 11.33)` is 1.2e-5 (+-1e-6), `poisson_sf(0, x) == 1`, large lambda (100) finite, and the reference table in Behaviour 5 (`spike 3 vs 0 = 2.18`, `drop 0 vs 38 = 11.0`, `drop 0 vs 5 = 1.45`, +-0.01 with weeks 2); `n_baseline = 1` gives a smaller surprise than 2 for the same data; p floor gives exactly `SURPRISE_CAP`.
 3. `[a] test_incomplete_and_missing_baseline_samples`: one baseline week `complete=False` gives `n_baseline 1`, `expected` from the other; both incomplete gives `expected None`, `eligible False`, `reason "no_baseline"`; an incomplete target hour gives `observed None`, `eligible False`, `reason "incomplete"`; a target hour with no row in `target` is simply absent.
-4. `[a] test_ground_control_outage_and_baseline_filter`: history ground level 100: target hour with `n_samples_ground=10` gives `reason "outage"`, `control_basis "ground"`; a baseline sample with ground 10 is not valid (`n_baseline` drops by one); with ground level 5 (below 20) and enroute 100 the basis is `"enroute"` and `n_samples_enroute=10` fails; with both unusable the basis is `"none"` and the hour is eligible.
+4. `[a] test_ground_control_outage_and_baseline_filter`: history ground level 100: target hour with `n_samples_ground=10` gives `reason "outage"`, `control_basis "ground"`; a baseline sample with ground 10 is not valid (`n_baseline` drops by one); with ground level 5 (below 20) and enroute 100 the basis is `"enroute"` and `n_samples_enroute=10` fails; with both unusable the basis is `"none"`, the hour is ineligible with `reason="control_unavailable"`, and its diagnostic values remain in the series.
 5. `[a] test_dst_mismatch_flag`: EBBR target 2025-11-04 19:00Z with history 2025-10-28 (CET) and 2025-10-21 (CEST): `dst_mismatch True`; EKCH 22 Sep with 15 and 8 Sep: False; a mismatch in an unused (invalid) sample does not set the flag.
-6. `[a] test_series_store_roundtrip_and_reader`: `BaselineSeriesStore.upsert` twice with the same series leaves one row per `(airfield, metric, t)`; `read_baseline_series("EKCH", "movements_per_hour", since, until, data_dir=tmp)` returns exactly the columns `t, observed, expected, ratio`, ascending, both bounds inclusive, incomplete and no-baseline hours omitted, empty frame with the same schema for an unknown airfield or metric; `BASELINE_WINDOW_DAYS == 14`; `BaselineSource(read_baseline_series, BASELINE_WINDOW_DAYS)` type-checks against the protocol; `HourlyFeatureStore.upsert(only_complete=True)` stores no incomplete hour and `read` returns exactly `HOURLY_SCHEMA` columns.
+6. `[a] test_series_store_roundtrip_and_reader`: `BaselineSeriesStore.upsert` twice with the same series leaves one row per `(airfield, metric, window_days, t)`; `read_baseline_series("EKCH", "movements_per_hour", since, until, data_dir=tmp)` returns only default 14-day rows and exactly the columns `t, observed, expected, ratio`, ascending, both bounds inclusive, incomplete and no-baseline hours omitted, empty frame with the same schema for an unknown airfield or metric; `BASELINE_WINDOW_DAYS == 14`; `BaselineSource(read_baseline_series, BASELINE_WINDOW_DAYS)` type-checks against the protocol; `HourlyFeatureStore.upsert(only_complete=True)` stores no incomplete hour and `read` returns exactly `HOURLY_SCHEMA` columns.
 
 `tests/detectors/test_disruption_detect.py`
 7. `[a] test_closure_flagged_merged_and_hysteresis`: the Data examples table (movements, hold 3 and diversions 2 at hour 19): one candidate, `start 19:00`, `end 22:00`, `hours` 19-21, `primary.metric == "movements_per_hour"`, `primary.hour == 20:00`, `observed 0`, `expected 38`, `ratio 0.0`; `supporting` contains `holds_per_hour` (3) and `diversions_per_hour` (2); hour 22 (quiet, edge) is not in the run; hour 21 is in it only through hysteresis (with `continue_surprise` raised to 5 the run is 19-20).
 8. `[a] test_quiet_hour_and_threshold_negatives`: expected 3 movements, observed 0 gives no candidate (`testable False`); expected 30, observed 16 gives none (above `max_frac`); holds 2 vs 0 gives none; holds 4 vs 0 gives a `holds_per_hour` candidate (surprise 3.21) with `ratio None`; diversions 3 vs 0.5 expected gives none (surprise 1.39).
 9. `[a] test_bridge_and_run_separation`: flagged hours 19 and 22 with hours 20, 21 quiet (expected 4, observed 0, `bridge_hours 2`): one candidate 19-23 with `n_hours 4`; with `bridge_hours 1` two candidates; an eligible normal hour (expected 30, observed 29) between two flagged hours gives two candidates; an incomplete hour between two flagged hours gives two candidates; quiet hours at the edges are never included.
-10. `[a] test_partial_tail_and_outage_never_flag`: last hour `covered_frac 0.5`, `complete False`, movements 0 vs expected 40: flagged only with `allow_partial_tail=True` (`partial True`, `expected` scaled to 20, `Candidate.end` equals `window_end`, `partial_tail True`, confidence below the same candidate on a complete hour by the factor 0.8); with `allow_partial_tail=False` nothing; a middle hour with `complete False` and zeros never flags; a hour with `n_samples_ground` collapsed to 10 never flags (outage).
-11. `[a] test_score_and_confidence_formulas`: the example gives `score 0.921` and `confidence 0.667` (+-0.002); `n_baseline` 1/2/3/4 give `c_base` 0.5/0.667/0.833/1.0; one metric and 1 h gives `c_agree 0.6`, `c_dur 0.85`; dst, partial and `control "none"` multiply as specified; clamps at 0.10 and 0.95; `score` stays in [0, 1] and is monotone in surprise, support count and duration; a candidate below `min_confidence` is removed by the runner helper (see test 15).
+10. `[a] test_partial_tail_and_outage_never_flag`: last hour `covered_frac 0.5`, `complete False`, movements 0 vs expected 40: flagged only with `allow_partial_tail=True` (`partial True`, `expected` is 20, `lam_ref` is max(40, floor) * 0.5, `Candidate.end` equals `window_end`, `partial_tail True`, confidence below the same candidate on a complete hour by the factor 0.8; flow drop thresholds use the 20-count scaled expectation; with expected 40, the Poisson reference is max(40, floor) * 0.5); with `allow_partial_tail=False` nothing; a middle hour with `complete False` and zeros never flags; a hour with `n_samples_ground` collapsed to 10 never flags (outage).
+11. `[a] test_score_and_confidence_formulas`: the example gives `score 0.921` and `confidence 0.667`; default min_confidence is 0.25 (+-0.002); `n_baseline` 1/2/3/4 give `c_base` 0.5/0.667/0.833/1.0; one metric and 1 h gives `c_agree 0.6`, `c_dur 0.85`; dst and partial multipliers apply; `control_basis="none"` is ineligible; enroute multiplies by 0.85; clamps at 0.10 and 0.95; `score` stays in [0, 1] and is monotone in surprise, support count and duration; a candidate below `min_confidence` is removed by the runner helper (see test 15).
 
 `tests/detectors/test_disruption_event.py`
 12. `[b] test_build_event_valid_and_schema`: `build_event` of the test-7 candidate validates as `Event`; `baseline.window_days == 14`, ratio rule holds, `subject.airfield == "EKCH"`, `subject.kind == airfield`, `location.h3 == MONITORED["EKCH"].h3`, `provenance.detector == "airport_disruption@0.1"`, `summary` starts with `"Movements fell to 0/h vs 38 expected at EKCH"` and is at most 500 characters, `time.end >= time.start`; a holds-primary candidate gives `"4 aircraft holding at EKCH"` and, with expected 0, `"vs 0.0 expected"` instead of a ratio; `baseline.ratio is None` there.
-13. `[b] test_evidence_track_coverage_chips_order`: a fake `EvidenceWriter` records calls; with `manoeuvres` and `states` the order is `track` then `coverage`, final ids `ev1`, `ev2`; the track states contain only the held/diverted aircraft (diversion ranked first), at most `MAX_TRACK_AIRCRAFT`, within `[start - 10 min, end]`; no manoeuvres gives only `coverage`; `EmptyTrackError` is swallowed (warning); the coverage payload has the `schema`, per-hour table, `limits` list and the baseline timestamps; with two fake `Chip`s the ids become `ev1..ev4` with chips last and a `copernicus-cdse` source in provenance; with no `evidence` writer the event has no evidence.
+13. `[b] test_evidence_track_coverage_chips_order`: a fake `EvidenceWriter` records calls; with `manoeuvres` and `states` the order is `track` then `coverage`, final ids `ev1`, `ev2`; the track states contain only the held/diverted aircraft (diversion ranked first), at most `MAX_TRACK_AIRCRAFT`, within `[start - 10 min, end]`; no manoeuvres gives only `coverage`; `EmptyTrackError` is swallowed (warning); the coverage payload has the `schema`, per-hour table, `limits` list, exact used baseline timestamps, source values, and ground level; with two fake `Chip`s the ids become `ev1..ev4` with chips last and a `copernicus-cdse` source in provenance; with no `evidence` writer the event has no evidence.
 14. `[b] test_guard_dedupe_and_escalation`: with a real `EventStore(tmp)`: first run inserts 1; the identical second run inserts 0 (`suppressed_by_guard 1`); a candidate within 2 h after the stored event's end with a lower or equal score is suppressed; one more than 2 h later is kept with `related == []`; a candidate within the gap with `score` higher by 0.15 or more is kept and `related == [stored id]`; three stored events in the incident suppress any further one; `bypass_guard=True` inserts regardless; `link_related` links an EBBR and an EBLG event of the same call (overlapping times) and does not link EKCH and ENGM.
-15. `[b] test_run_backtest_event_wiring`: monkeypatch `airport_disruption.compute_airfield_features`, `scan_history`, `data_intervals` (module-level names) with stubs returning prepared `FeatureResult`s: every T04 call receives `other_airfields` equal to the 6 other monitored fields and the `data_intervals` the stub returned, the baseline calls use windows `[start - 7k d, end - 7k d)` for `k = 1, 2`, `HourlyFeatureStore` and `BaselineSeriesStore` files exist under `tmp/features` and `tmp/baselines` afterwards (not with `dry_run=True`), the event is appended once, the ground-truth pad override is used, an empty `data_intervals` gives `skipped == {"EKCH": "no_data"}` and no event, an empty baseline gives `"no_baseline"`; a candidate with confidence below `min_confidence` is counted in `suppressed_low_confidence` and not inserted.
-16. `[b] test_run_window_live_and_chip_order`: stub states and a pre-filled `HourlyFeatureStore` (two baseline weeks for the needed hours): a partial current hour at `now = 20:30` with zero movements and `data_intervals=[(18:00, 20:30)]` yields an event with `time.end == now` and `partial_tail` in the summary; closed complete live hours are upserted with `source "live"` and the current partial hour is not; with an empty store `skipped == {A: "no_baseline"}`; with `with_chips=True` a monkeypatched `fetch_chips` is called after the guard, before `store.append` (call order recorded), and not called for a suppressed candidate; with `with_chips=False` it is never called.
-17. `[b] test_cli_backtest`: `main(["backtest", "--events", "core", "--ground-truth", seed_copy, "--data-dir", tmp, "--dry-run"])` with `run_backtest_event` monkeypatched returns 0 and prints one JSON event line per candidate and nothing is written; `--events nonsense` returns 2; all events `no_data` returns 3; `prepare-baseline` with a bad ISO time returns 2.
+15. `[b] test_run_backtest_event_wiring`: monkeypatch `airport_disruption.compute_airfield_features`, `scan_history`, `data_intervals` (module-level names) with stubs returning prepared `FeatureResult`s: every T04 call receives `other_airfields` equal to the 6 other monitored fields and the `data_intervals` the stub returned, the baseline calls use windows `[start - 7k d, end - 7k d)` for `k = 1, 2`, `HourlyFeatureStore` and `BaselineSeriesStore` files exist under `tmp/features` and `tmp/baselines` afterwards on normal runs; a dry run leaves the complete data directory byte-for-byte unchanged and returns the event in memory without appending; a normal run appends once, the ground-truth pad override is used, an empty `data_intervals` gives `skipped == {"EKCH": "no_data"}` and no event, an empty baseline gives `"no_baseline"`; a candidate with confidence below `min_confidence` is counted in `suppressed_low_confidence` and not inserted.
+16. `[b] test_run_window_live_and_chip_order`: stub states and a pre-filled `HourlyFeatureStore` (two baseline weeks for the needed hours): a partial current hour at `now = 20:30` with zero movements and `data_intervals=[(18:00, 20:30)]` yields an event only when fixture config explicitly sets `min_confidence=0.10` (default confidence is below 0.25), with `time.end == now` and `partial_tail` in the summary; closed complete live hours are upserted with `source "live"` and the current partial hour is not; with an empty store `skipped == {A: "no_baseline"}`; with `with_chips=True` a monkeypatched `fetch_chips` is called after the guard, before `store.append` (call order recorded), and not called for a suppressed candidate; with `with_chips=False` it is never called.
+17. `[b] test_cli_backtest`: `main(["backtest", "--events", "core", "--ground-truth", seed_copy, "--data-dir", tmp, "--dry-run"])` returns 0 and prints one JSON event line per candidate; snapshot the data directory before/after and assert byte-for-byte unchanged. Do not construct `EventStore`/`EvidenceStore` under data_dir in dry-run (their constructors create directories); skip guard or query only an already-existing event store read-only. Never request chips in dry-run; `--events nonsense` returns 2; all events `no_data` returns 3; `prepare-baseline` with a bad ISO time returns 2.
 
 Done when `uv run pytest tests/detectors -k disruption` passes (T05a: all `[a]` tests; T05b: all) and the existing suite stays green. No network in any test; `fetch_chips` is always monkeypatched.
 
@@ -470,10 +472,16 @@ Done when `uv run pytest tests/detectors -k disruption` passes (T05a: all `[a]` 
 - `gnss_interference`, `transponder_gap`; the alerts app; the REST/MCP contracts (the reader satisfies T11 as it stands).
 
 ## Review
-<filled in by the reviewer: verdict + numbered issues>
+CHANGES
+1. Coverage-control fallback contradicts the stated safety goal. Behaviour §3 and test 4 make `control_basis == "none"` pass, so an hour with no usable ground or enroute coverage control can still flag a zero-movement “closure”; a confidence multiplier of 0.70 does not prevent that (the default minimum is 0.25). This violates Goal 2 (“no data” never mistaken for “closed”) and the requirement for a passing coverage control. Make control `none` ineligible for event-generating target hours (and break runs), while retaining its baseline/diagnostic rows; update the confidence/control tests and any example assumptions. If the intent is instead to permit unverified detections, revise the goal and explicitly state that limitation, but the current contract/goal calls for the former.
+
+Round 2 (fresh reviewer): **T05a CHANGES; T05b APPROVE, contingent on the accepted T05a interfaces.** The no-control correction, partial-tail exposure scaling, independent flag/support/continue booleans, diagnostic preservation, and dry-run read-only requirements now align. Fixtures match T04's `HOURLY_SCHEMA`, `FeatureResult`, and UTC `DataInterval`; T04 accepts the named `keep_points`, `other_airfields`, and `data_intervals` arguments. T11's baseline reader signature and T06's in-memory `series`/dry-run use are compatible.
+2. T05a schema documentation is stale: `BASELINE_SCHEMA.reason` still lists only `"incomplete" | "outage" | "no_baseline"`, while revised Behaviour §3 and test 4 require `"control_unavailable"`. Add that value to the schema comment (and ensure no enum/validator rejects it). This is the sole remaining T05a blocker; it does not require a T05b design change.
+
+Orchestrator resolution: the schema now lists `control_unavailable`. T05a and T05b are approved.
 
 ## Deviations
-<filled in by the implementer>
+- REST shows only eligible baseline rows. Raw coverage diagnostics remain available in the stored series and in-memory report.
 
 ## Open questions
 1. `BASELINE_WINDOW_DAYS` is 14 (orchestrator decision) but T11's spec text says 90; only text is stale (tests inject a stub). Update T11's spec and the CLAUDE.md §4.2 example summary ("90-day norm") when convenient.
