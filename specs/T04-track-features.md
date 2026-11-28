@@ -1,5 +1,5 @@
 # T04 Track segmentation and manoeuvre features per airfield
-Status: approved
+Status: done
 Brief: Polars module that turns state vectors near an airfield into per-aircraft track segments (arrival / departure / hold / go-around / diversion / overflight) and per-hour features (movements, holds, go-arounds, diversions, coverage) for the `airport_disruption` detector (T05). Works on 10 s history without heading and on 15 s live data.
 
 **Size and split.** Too big for one 2 h task, so this file holds two tasks:
@@ -577,3 +577,10 @@ T04a (implementer):
 - Extra helpers beyond the listing: `tracks.as_utc`, `schemas.conform_to` and `MANOEUVRE_DERIVED`, `movements.censor_exprs`, `features._run_airfield` / `_resolve_window`. With `end=None` the default data interval is `[(min t, max t)]`, so the last partial hour reports `covered_frac < 1`.
 - `compute_features` normalises the input once and shares it across fields; `keep_points` output has an extra `airfield` column.
 - Sanity on the T00 EKCH heatmap slots (own decode in scratch: alt -3075 = on_ground, <= -3000 = null altitude, 30 min slots, window = the slot): 15 Sep 19:00 arrivals 10 / departures 8 (spec 9 / 8), 20:00 18 / 3 (spec 18 / 3), 22 Sep 19:00 1 / 0, 20:00 0 / 0. `unique_aircraft` 34 / 34 / 15 / 8 (spec 34 / 33 / 15 / 8). `n_samples_ground` 104 / 106 / 98 / 97, matching the reviewer's controls. The 10 vs 9 arrivals is within the test 27 band (7-11); not investigated further.
+
+T04b (implementer):
+- `detect_manoeuvres` returns the frame directly; the `ManoeuvreResult` NamedTuple / `approach_like` diagnostics frame from the Interfaces listing was not built (nothing consumes it). `detect_holds/go_arounds/diversions` derive `airfield` from the `segment_id` prefix.
+- Hold threshold has a 1e-6 degree tolerance (`|turn| >= hold_min_turn_deg - 1e-6`): at 15 s sampling a hold of exactly 360 degrees summed to 359.99999999999994 and the flag came one step late (t_start 315 s, outside test 16's 240-300 s band).
+- `after_hold` diversion `t_start` uses the earliest hold `t_start` of the segment; the other-field guard uses the last anchor row (AGL known), which is `d_last_km`'s row, not the last airborne row. `div_other_field_agl_ft` kept at 5000 (note 4); no test needed more.
+- Test 27 (`test_ekch_heatmap_regression`) is skipped: `tests/fixtures/heatmap/*.parquet` does not exist (outside this task's file list); the body only checks that 15 Sep slots have no manoeuvres. Added `test_hourly_manoeuvre_columns` (hand-made manoeuvre rows: stock `holds`, flow `holds_started`, `aircraft_holding`, `diversions`, `go_arounds`). Test 25's tracks are my own staggering (landings 18:05/20/35/50, departures 18:10/25/40, three holders from 19:01-19:03, one overflight).
+- Sanity (own decode of the T00 EKCH slots, window = 30 min slot): 15 Sep 19:00 and 20:00: 0 holds, 0 go-arounds, 0 diversions. 22 Sep 19:00: 3 holds (4076cd turn 554, 48c2a7 turn 588, 4ab5d0 turn 711; t_start 19:05:00, 19:05:00, 19:04:50, all `censored_start`), 2 diversions (4076cd approach_abort, 48c2a7 after_hold), 0 go-arounds. 22 Sep 20:00: none. Max hold radius seen: 35.00 km (48c2a7, clipped at `hold_max_r_km` as review note 1 predicted; the other two reach 28.8 and 27.8 km). Note 4076cd is also a hold: it is labelled `diversion_out` by priority.
