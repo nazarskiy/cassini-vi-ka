@@ -540,8 +540,9 @@ class AisStreamIngest:
 
     # -- one connection -------------------------------------------------------------------------------------
     async def _open(self):
+        # open_timeout 45 s: the AISStream handshake measured ~12 s on 28 Nov (websockets default 10 s timed out).
         kw = dict(ping_interval=self.settings.ping_interval_s, ping_timeout=self.settings.ping_timeout_s,
-                  logger=_WS_LOGGER)
+                  open_timeout=45, logger=_WS_LOGGER)
         connect = self._connect
         if connect is None:
             from websockets.asyncio.client import connect  # noqa: PLC0415
