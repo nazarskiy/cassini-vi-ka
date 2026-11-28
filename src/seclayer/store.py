@@ -196,8 +196,12 @@ class EventStore:
 
     # ---- writes ------------------------------------------------------
     def append(self, events: Sequence[Event]) -> int:
+        return len(self.append_new(events))
+
+    def append_new(self, events: Sequence[Event]) -> list[Event]:
+        """Append events and return the exact subset committed by this call."""
         if not events:
-            return 0
+            return []
         with self._thread_lock:
             lock_path = self.events_dir / ".writer.lock"
             with open(lock_path, "a+b") as lock_file:
@@ -207,7 +211,7 @@ class EventStore:
                 finally:
                     fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
-    def _append_locked(self, events: Sequence[Event]) -> int:
+    def _append_locked(self, events: Sequence[Event]) -> list[Event]:
         unique: dict[str, Event] = {}
         for e in events:
             unique.setdefault(e.id, e)
@@ -215,7 +219,7 @@ class EventStore:
         for e in unique.values():
             by_part.setdefault(e.partition_date, []).append(e)
 
-        inserted = 0
+        inserted: list[Event] = []
         for part_date, evs in by_part.items():
             pdir = self._partition_dir(part_date)
             existing_files = sorted(pdir.glob("part-*.parquet")) if pdir.exists() else []
@@ -234,7 +238,7 @@ class EventStore:
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(tmp, final)
-            inserted += len(evs)
+            inserted.extend(evs)
         return inserted
 
     # ---- reads -------------------------------------------------------

@@ -134,11 +134,41 @@ def get_evidence(request: Request, event_id: str, evidence_id: str) -> Response:
     )
 
 
-def _parse_dt(name: str, value: str):
+def _baseline_series(state, airfield: str, metric: str, since: str | None, until: str | None) -> BaselineSeries:
+    """Shared baseline validation and serialization for REST and MCP."""
+    icao = airfield.strip().upper()
+    if icao not in MONITORED:
+        raise ValueError(f"airfield_not_found: unknown airfield: {icao}")
+    if not _METRIC_RE.fullmatch(metric):
+        raise ValueError("invalid_metric: metric must match ^[a-z][a-z0-9_]{0,63}$")
     try:
-        return _DT.validate_python(value)
+        until_dt = _DT.validate_python(until) if until is not None else utcnow()
+        since_dt = _DT.validate_python(since) if since is not None else until_dt - BASELINE_DEFAULT_SPAN
     except ValidationError:
-        raise err(422, "invalid_range", f"{name}: expected ISO 8601 datetime with timezone") from None
+        raise ValueError("invalid_range: expected ISO 8601 datetime with timezone") from None
+    if since_dt > until_dt:
+        raise ValueError("invalid_range: since must be <= until")
+    if until_dt - since_dt > BASELINE_MAX_SPAN:
+        raise ValueError("invalid_range: range must not exceed 31 days")
+    source = state.baselines
+    if source is None:
+        source = default_baseline_source(state.settings.data_dir)
+        if source is None:
+            raise ValueError("baseline_unavailable: baseline series not available")
+        state.baselines = source
+    df = source.read(icao, metric, since_dt, until_dt)
+    points: list[BaselinePoint] = []
+    for row in df.iter_rows(named=True):
+        t = row["t"]
+        t = t.replace(tzinfo=UTC) if t.tzinfo is None else t.astimezone(UTC)
+        if not since_dt <= t <= until_dt:
+            continue
+        ratio = row["ratio"]
+        if ratio is None or math.isnan(ratio):
+            ratio = None
+        points.append(BaselinePoint(t=t, observed=float(row["observed"]), expected=float(row["expected"]), ratio=ratio))
+    points.sort(key=lambda p: p.t)
+    return BaselineSeries(metric=metric, window_days=source.window_days, series=points)
 
 
 @protected.get(
@@ -156,41 +186,16 @@ def get_baselines(
     since: str | None = None,
     until: str | None = None,
 ) -> JSONResponse:
-    icao = airfield.strip().upper()
-    if icao not in MONITORED:
-        raise err(404, "airfield_not_found", f"unknown airfield: {icao}")
-    if not _METRIC_RE.fullmatch(metric):
-        raise err(422, "invalid_metric", "metric must match ^[a-z][a-z0-9_]{0,63}$")
-    until_dt = _parse_dt("until", until) if until is not None else utcnow()
-    since_dt = _parse_dt("since", since) if since is not None else until_dt - BASELINE_DEFAULT_SPAN
-    if since_dt > until_dt:
-        raise err(422, "invalid_range", "since must be <= until")
-    if until_dt - since_dt > BASELINE_MAX_SPAN:
-        raise err(422, "invalid_range", "range must not exceed 31 days")
-
-    state = request.app.state
-    source = state.baselines
-    if source is None:
-        source = default_baseline_source(state.settings.data_dir)
-        if source is None:
-            raise err(501, "baselines_unavailable", "baseline series not available")
-        state.baselines = source
-
-    df = source.read(icao, metric, since_dt, until_dt)
-    points: list[BaselinePoint] = []
-    for row in df.iter_rows(named=True):
-        t = row["t"]
-        t = t.replace(tzinfo=UTC) if t.tzinfo is None else t.astimezone(UTC)
-        if not since_dt <= t <= until_dt:
-            continue
-        ratio = row["ratio"]
-        if ratio is None or math.isnan(ratio):
-            ratio = None
-        points.append(
-            BaselinePoint(t=t, observed=float(row["observed"]), expected=float(row["expected"]), ratio=ratio)
-        )
-    points.sort(key=lambda p: p.t)
-    return json_response(BaselineSeries(metric=metric, window_days=source.window_days, series=points))
+    try:
+        return json_response(_baseline_series(request.app.state, airfield, metric, since, until))
+    except ValueError as exc:
+        code, _, message = str(exc).partition(": ")
+        status = 404 if code == "airfield_not_found" else 501 if code == "baseline_unavailable" else 422
+        if code == "baseline_unavailable":
+            code = "baselines_unavailable"  # preserve the established REST error code
+        raise err(status, code, message or code) from None
+    except ValidationError:
+        raise err(422, "invalid_range", "expected ISO 8601 datetime with timezone") from None
 
 
 @protected.get("/airfields", response_model=list[AirfieldOut])

@@ -98,6 +98,8 @@ class PointReport:
     provider: str | None  # None if every provider failed or was cooling down
     rows_in: int  # after normalize
     rows_new: int  # after dedupe
+    request_started_at: datetime | None = None
+    response_at: datetime | None = None
 
 
 @dataclass
@@ -138,6 +140,8 @@ class LivePoller:
         self.polls_failed = 0
         self.last_ingest_at: datetime | None = None
         self.last_provider: str | None = None
+        self.last_flush_ok = True
+        self.pending_rows = 0
         self._serving: str | None = None
         self._last_burn_log = float("-inf")
         if len(self.points) * self.providers[0].min_gap_s > settings.interval_s:
@@ -150,11 +154,13 @@ class LivePoller:
     def poll_once(self) -> list[PointReport]:
         reports: list[PointReport] = []
         for point in self.points:
+            request_started_at = self.clock.now()
             result = self._fetch_with_fallback(point)
             if result is None:
                 self.polls_failed += 1
-                reports.append(PointReport(point.name, None, 0, 0))
+                reports.append(PointReport(point.name, None, 0, 0, request_started_at, None))
                 continue
+            response_at = self.clock.now()
             df = normalize_aircraft(
                 result.aircraft,
                 now_ms=result.now_ms,
@@ -167,7 +173,7 @@ class LivePoller:
             self.polls_ok += 1
             self.last_ingest_at = self.clock.now()
             self.last_provider = result.provider
-            reports.append(PointReport(point.name, result.provider, df.height, new.height))
+            reports.append(PointReport(point.name, result.provider, df.height, new.height, request_started_at, response_at))
         return reports
 
     def _append(self, df: pl.DataFrame) -> None:
@@ -181,12 +187,17 @@ class LivePoller:
     def flush(self) -> list[Path]:
         """Write the buffer, clear it on success, and always write the status file."""
         paths: list[Path] = []
+        self.last_flush_ok = False
         if self._buffer:
             try:
                 paths = write_states_atomic(pl.concat(self._buffer), self.data_dir, flush_at=self.clock.now())
                 self._buffer, self._buffer_rows = [], 0
+                self.last_flush_ok = True
             except Exception:
                 log.exception("writing states failed; keeping %d rows for the next cycle", self._buffer_rows)
+        else:
+            self.last_flush_ok = True
+        self.pending_rows = self._buffer_rows
         try:
             write_status(self.data_dir, self.status())
         except OSError:

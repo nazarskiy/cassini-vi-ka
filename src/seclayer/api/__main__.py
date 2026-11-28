@@ -6,9 +6,10 @@ from collections.abc import Sequence
 import uvicorn
 
 from seclayer.api.app import Extension, create_app
+from seclayer.api.mcp_server import mount_mcp
 from seclayer.config import get_settings
 
-DEFAULT_EXTENSIONS: tuple[Extension, ...] = ()  # T12 adds mount_mcp
+DEFAULT_EXTENSIONS: tuple[Extension, ...] = (mount_mcp,)
 
 
 def _port(value: str) -> int:

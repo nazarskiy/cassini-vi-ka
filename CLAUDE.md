@@ -112,14 +112,14 @@ Approved 28 Nov.
 | T04 | Track segmentation + manoeuvre features: holding, go-around, diversion per airfield | T02 | T04 | done | T04a+T04b. The current replay detected 3 airframes holding and 3 diversions in the 18:00 UTC hour at EKCH on 22 Sep. |
 | T05 | `airport_disruption` detector: hourly metrics, hour-of-week baseline, score/confidence, event emission | T04 | [T05](specs/T05-airport-disruption.md) | done | 21 detector tests passed. Copenhagen replay emitted one event at 19:00–22:00 UTC with 0 movements vs 43 expected at the peak hour. Orchestrator bound the REST baseline reader to the configured data directory. |
 | T06 | Backtest: CPH, MUC, BRU/LGG, VNO closures → events + metrics (hit rate, signed onset difference, false alarms/day) | T05 | [T06](specs/T06-backtest.md) | done | 12 tests passed. Core results in `/tmp/cassini-core-report`: 1 hit among 1 evaluable case and 2 excluded for missing data. |
-| T07 | Live runner: rolling-window detection on live feed → store → webhook dispatch | T03, T05, T09 | T07 | todo | |
+| T07 | Live runner: rolling-window detection on live feed → store → webhook dispatch | T03, T05, T09 | [T07](specs/T07-live-runner.md) | done | Separate live entry point with the existing service extensions. |
 | T08 | OpenSanctions aircraft → watchlist table + `watchlist_flight` detector | T02 | T08 | done | real watchlist: 343 rows, 201 with icao24; synthetic replay XX-SYN01 + guard verified |
 | T09 | Evidence store: track GeoJSON + sha256, served files | T01 | T09 | done | 19 tests; golden sha256 reproduced |
 | T10 | Copernicus chips: Sentinel-2 (and S1) airfield chip at event time via CDSE → evidence | T09 | T10 | done | Phase 1 (S2 best chip); S1 + pairs = phase 2; smoke EKCH: 24 Sep scene, 5.5% cloud, cache hit on rerun |
 | T11 | REST API + webhooks (subscriptions, HMAC, retries) | T01, T09 | T11 | done | T11a REST + T11b webhooks (HMAC, 4 attempts); smoke: 500 then 200, HMAC verified |
-| T12 | MCP server (5 tools) on the shared query module | T11 | T12 | todo | |
+| T12 | MCP server (5 tools) on the shared query module | T11 | [T12](specs/T12-mcp-server.md) | done | Slashless streamable HTTP endpoint. |
 | T13 | Alerts app backend: own subscriptions (target, rule, channel), webhook receiver, matching, alert feed | T11 | [T13](specs/T13-alerts-backend.md) | done | Alerts and layer REST suite: 137 passed. Real replay verified one alert and the coverage evidence proxy. Orchestrator added `src/alertsapp` to the wheel package list. |
-| T14 | Alerts app UI: subscriptions, alert feed, evidence view with track map; Slack channel | T13 | T14 | todo | |
+| T14 | Alerts app UI: subscriptions, alert feed, evidence view with track map; Slack channel | T13 | [T14](specs/T14-alerts-ui.md) | done | Same-origin UI on the existing service. |
 | T15 | Demo script, pitch metrics, limits slide inputs | T06, T14 | – | todo | |
 
 ## 6. Repo map
