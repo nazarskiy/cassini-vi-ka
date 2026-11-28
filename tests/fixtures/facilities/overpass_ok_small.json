@@ -1,0 +1,16 @@
+{
+ "version": 0.6,
+ "generator": "Overpass API (fixture)",
+ "elements": [
+  {
+   "type": "node",
+   "id": 1,
+   "lat": 50.08,
+   "lon": 14.42,
+   "tags": {
+    "amenity": "hospital",
+    "name": "Test Hospital"
+   }
+  }
+ ]
+}

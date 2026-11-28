@@ -1,0 +1,33 @@
+{
+ "version": 0.6,
+ "generator": "Overpass API (fixture)",
+ "elements": [
+  {
+   "type": "node",
+   "id": 9200001,
+   "lat": 50.0766,
+   "lon": 14.328,
+   "tags": {
+    "aeroway": "helipad"
+   }
+  },
+  {
+   "type": "node",
+   "id": 9200002,
+   "lat": 49.2,
+   "lon": 16.6,
+   "tags": {
+    "emergency": "landing_site"
+   }
+  },
+  {
+   "type": "node",
+   "id": 9200003,
+   "lat": 50.5,
+   "lon": 14.0,
+   "tags": {
+    "aeroway": "helipad"
+   }
+  }
+ ]
+}

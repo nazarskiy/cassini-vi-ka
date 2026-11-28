@@ -1,0 +1,193 @@
+{
+ "version": 0.6,
+ "generator": "Overpass API (fixture)",
+ "elements": [
+  {
+   "type": "node",
+   "id": 9000001,
+   "lat": 50.1008,
+   "lon": 14.39,
+   "tags": {
+    "amenity": "police",
+    "name": "Policie České republiky, Obvodní oddělení Praha 6",
+    "operator": "Policie České republiky",
+    "addr:city": "Praha 6"
+   }
+  },
+  {
+   "type": "node",
+   "id": 9000002,
+   "lat": 49.1951,
+   "lon": 16.608,
+   "tags": {
+    "amenity": "police",
+    "name": "Městská policie Brno",
+    "addr:city": "Brno",
+    "opening_hours": "24/7"
+   }
+  },
+  {
+   "type": "node",
+   "id": 9000003,
+   "lat": 50.08,
+   "lon": 12.37,
+   "tags": {
+    "amenity": "police",
+    "name": "Cizinecká policie Cheb"
+   }
+  },
+  {
+   "type": "node",
+   "id": 9000004,
+   "lat": 50.19,
+   "lon": 14.49,
+   "tags": {
+    "amenity": "police",
+    "name": "Obecní policie Líbeznice"
+   }
+  },
+  {
+   "type": "node",
+   "id": 9000005,
+   "lat": 49.75,
+   "lon": 13.37,
+   "tags": {
+    "amenity": "police",
+    "name": "Služebna Plzeň",
+    "operator": "Policie ČR",
+    "operator:type": "government"
+   }
+  },
+  {
+   "type": "node",
+   "id": 9000006,
+   "lat": 49.4,
+   "lon": 15.59,
+   "tags": {
+    "amenity": "police",
+    "name": "Služebna bez znaků"
+   }
+  },
+  {
+   "type": "node",
+   "id": 9000007,
+   "lat": 51.05,
+   "lon": 13.74,
+   "tags": {
+    "amenity": "police",
+    "name": "Polizeirevier Dresden-Mitte",
+    "operator": "Polizei Sachsen"
+   }
+  },
+  {
+   "type": "node",
+   "id": 9000008,
+   "lat": 50.0,
+   "lon": 14.4,
+   "tags": {
+    "amenity": "police",
+    "name": "Kasárna",
+    "police": "barracks"
+   }
+  },
+  {
+   "type": "way",
+   "id": 9000009,
+   "center": {
+    "lat": 50.4,
+    "lon": 16.15
+   },
+   "tags": {
+    "amenity": "police",
+    "name": "Hraniční přechod Náchod",
+    "police": "border_control"
+   }
+  },
+  {
+   "type": "node",
+   "id": 9000010,
+   "lat": 50.09,
+   "lon": 14.41,
+   "tags": {
+    "amenity": "police",
+    "name": "Parkoviště odtažených vozidel",
+    "police": "car_pound"
+   }
+  },
+  {
+   "type": "node",
+   "id": 144030602,
+   "lat": 50.0997178,
+   "lon": 14.4306444,
+   "tags": {
+    "addr:city": "Praha",
+    "addr:conscriptionnumber": "735",
+    "addr:country": "CZ",
+    "addr:housenumber": "735/24",
+    "addr:place": "Holešovice",
+    "addr:postcode": "17000",
+    "addr:street": "Františka Křížka",
+    "addr:streetnumber": "24",
+    "addr:suburb": "Praha 7",
+    "amenity": "police",
+    "check_date": "2026-09-25",
+    "name": "Policie ČR - místní oddělení Letná",
+    "phone": "+420 974 857 700",
+    "source:addr": "cuzk:ruian",
+    "source:loc": "survey",
+    "website": "https://www.policie.cz/"
+   }
+  },
+  {
+   "type": "node",
+   "id": 171483008,
+   "lat": 50.1086783,
+   "lon": 14.5793912,
+   "tags": {
+    "addr:housenumber": "817/50",
+    "addr:street": "Bryksova",
+    "amenity": "police",
+    "check_date": "2023-06-06",
+    "name": "Policie České republiky - OŘ Praha III - MOP Kyje",
+    "operator": "Policie České republiky",
+    "operator:wikidata": "Q1135262",
+    "phone": "+420 974 859 750",
+    "website": "https://www.policie.cz/clanek/or-praha-iii-mop-kyje.aspx",
+    "wheelchair": "yes"
+   }
+  },
+  {
+   "type": "node",
+   "id": 296370097,
+   "lat": 49.9916755,
+   "lon": 14.6642393,
+   "tags": {
+    "amenity": "police",
+    "name": "Městská policie Říčany"
+   }
+  },
+  {
+   "type": "way",
+   "id": 83048323,
+   "center": {
+    "lat": 50.155827,
+    "lon": 14.136121
+   },
+   "tags": {
+    "addr:city": "Kladno",
+    "addr:housenumber": "1017",
+    "addr:postcode": "27203",
+    "addr:street": "U Šestého",
+    "amenity": "police",
+    "building": "civic",
+    "email": "krps.ocp.opkpe.kl@pcr.cz",
+    "name": "Policie ČR - Cizinecká policie",
+    "operator": "Policie České republiky, Krajské ředitelství policie Středočeského kraje",
+    "phone": "+420 974 873 470",
+    "ref:ruian:building": "44416873",
+    "source": "cuzk:ruian",
+    "start_date": "2018-07-25"
+   }
+  }
+ ]
+}

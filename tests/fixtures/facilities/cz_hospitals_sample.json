@@ -1,0 +1,534 @@
+{
+ "version": 0.6,
+ "generator": "Overpass API (trimmed sample, OpenStreetMap ODbL)",
+ "elements": [
+  {
+   "type": "node",
+   "id": 296788406,
+   "lat": 50.0980038,
+   "lon": 14.3940382,
+   "tags": {
+    "addr:city": "Praha 6",
+    "addr:conscriptionnumber": "229",
+    "addr:housenumber": "229/1",
+    "addr:postcode": "16000",
+    "addr:street": "Generála Píky",
+    "addr:streetnumber": "1",
+    "amenity": "hospital",
+    "full_name": "Ústav leteckého zdravotnictví",
+    "healthcare": "hospital",
+    "name": "Ústav leteckého zdravotnictví Praha",
+    "name:en": "Institute of Aviation Medicine",
+    "source:addr": "cuzk:ruian",
+    "website": "https://www.ulc.cz/"
+   }
+  },
+  {
+   "type": "node",
+   "id": 846158278,
+   "lat": 49.8914136,
+   "lon": 17.1350241,
+   "tags": {
+    "addr:conscriptionnumber": "167",
+    "addr:country": "CZ",
+    "addr:housenumber": "167",
+    "addr:place": "Oskava",
+    "addr:postcode": "78801",
+    "amenity": "hospital",
+    "designation": "Zdravotní středisko Oskava",
+    "emergency": "no",
+    "name": "Zdravotní středisko Oskava",
+    "ref:ruian:addr": "8048363"
+   }
+  },
+  {
+   "type": "node",
+   "id": 920067909,
+   "lat": 50.0817424,
+   "lon": 14.4478868,
+   "tags": {
+    "addr:city": "Praha",
+    "addr:conscriptionnumber": "1250",
+    "addr:country": "CZ",
+    "addr:housenumber": "1250/16",
+    "addr:place": "Žižkov",
+    "addr:postcode": "13000",
+    "addr:street": "Kubelíkova",
+    "addr:streetnumber": "16",
+    "addr:suburb": "Praha 3",
+    "amenity": "hospital",
+    "check_date": "2026-08-31",
+    "healthcare": "hospital",
+    "name": "Nemocnice na Žižkově",
+    "operator": "řádu Milosrdných sester sv. Kříže",
+    "phone": "+420 221 012 211",
+    "source:addr": "cuzk:ruian",
+    "source:loc": "survey",
+    "website": "https://www.nskz.cz/"
+   }
+  },
+  {
+   "type": "node",
+   "id": 1223290689,
+   "lat": 49.1648759,
+   "lon": 13.8903084,
+   "tags": {
+    "amenity": "hospital",
+    "name": "Léčebna dlouhodobě nemocných"
+   }
+  },
+  {
+   "type": "node",
+   "id": 1324008250,
+   "lat": 50.7409711,
+   "lon": 15.3018051,
+   "tags": {
+    "amenity": "hospital",
+    "healthcare": "hospital",
+    "name": "LDN"
+   }
+  },
+  {
+   "type": "node",
+   "id": 1756492755,
+   "lat": 49.5746616,
+   "lon": 18.7646563,
+   "tags": {
+    "amenity": "hospital",
+    "healthcare": "hospital"
+   }
+  },
+  {
+   "type": "node",
+   "id": 2468466403,
+   "lat": 50.1574822,
+   "lon": 14.3949422,
+   "tags": {
+    "addr:city": "Roztoky",
+    "addr:housenumber": "376",
+    "addr:postcode": "25263",
+    "addr:street": "Tiché údolí",
+    "amenity": "hospital",
+    "email": "sekretariat.roztoky@rhg.cz",
+    "emergency": "no",
+    "fax": "+420 220 910 027",
+    "healthcare": "hospital",
+    "name": "Nemocnice Roztoky",
+    "operator": "RHG spol. s r.o.",
+    "operator:type": "private",
+    "phone": "+420 220 911 032",
+    "ref:vatin": "CZ61852287",
+    "website": "https://www.nemocniceroztoky.cz/"
+   }
+  },
+  {
+   "type": "node",
+   "id": 4687284589,
+   "lat": 49.0112007,
+   "lon": 17.1261563,
+   "tags": {
+    "amenity": "hospital",
+    "healthcare": "hospital",
+    "internet_access": "wlan",
+    "name": "Dětská Nemocnice",
+    "name:cs": "Dětská Nemocnice",
+    "name:en": "Child Hospital"
+   }
+  },
+  {
+   "type": "node",
+   "id": 5578103091,
+   "lat": 49.7624283,
+   "lon": 13.3774538,
+   "tags": {
+    "amenity": "hospital",
+    "healthcare": "centre",
+    "healthcare:speciality": "gynaecology",
+    "name": "Porodnice Lochotín"
+   }
+  },
+  {
+   "type": "node",
+   "id": 12539486759,
+   "lat": 49.2268854,
+   "lon": 17.665163,
+   "tags": {
+    "addr:city": "Zlín",
+    "addr:housenumber": "4393",
+    "addr:postcode": "76001",
+    "addr:street": "Bartošova",
+    "amenity": "hospital",
+    "email": "info@amem.cz",
+    "healthcare": "hospital",
+    "healthcare:speciality": "plastic_surgery;estetická_medicína",
+    "name": "AMEM klinika estetické a plastické medicíny",
+    "operator": "KR institut s.r.o.",
+    "operator:type": "private"
+   }
+  },
+  {
+   "type": "node",
+   "id": 12539599120,
+   "lat": 49.4631006,
+   "lon": 17.9766679,
+   "tags": {
+    "addr:city": "Valašské Meziříčí",
+    "addr:housenumber": "980",
+    "addr:postcode": "75742",
+    "addr:street": "U Nemocnice",
+    "amenity": "hospital",
+    "healthcare": "hospital",
+    "name": "AMEM klinika estetické medicíny a plastické chirurgie",
+    "operator": "KR institut s.r.o.",
+    "operator:type": "public"
+   }
+  },
+  {
+   "type": "node",
+   "id": 14391391997,
+   "lat": 50.0677885,
+   "lon": 14.421361,
+   "tags": {
+    "addr:city": "Praha",
+    "addr:country": "CZ",
+    "addr:housenumber": "450/4",
+    "addr:postcode": "128 00",
+    "addr:street": "Na Slupi",
+    "addr:suburb": "Nové Město",
+    "amenity": "hospital",
+    "contact:datovaschranka": "wjqzqtn",
+    "contact:phone": "+420 234 075 311",
+    "email": "epodatelna@revma.cz",
+    "fax": "+420 224 914 451",
+    "healthcare": "hospital",
+    "healthcare:speciality": "rheumatology",
+    "name": "Revmatologický ústav",
+    "opening_hours": "Mo-Fr 07:00-16:30",
+    "operator:type": "public",
+    "phone": "+420 234 075 111",
+    "ref:cz:ico": "00023728",
+    "website": "https://www.revma.cz/"
+   }
+  },
+  {
+   "type": "way",
+   "id": 4645713,
+   "center": {
+    "lat": 49.583792,
+    "lon": 17.2346015
+   },
+   "tags": {
+    "amenity": "hospital",
+    "emergency": "yes",
+    "healthcare": "hospital",
+    "name": "Fakultní nemocnice Olomouc",
+    "short_name": "FNOL",
+    "website": "https://www.fnol.cz/",
+    "wikidata": "Q26935593",
+    "wikimedia_commons": "Category:Fakultní nemocnice Olomouc",
+    "wikipedia": "cs:Fakultní nemocnice Olomouc"
+   }
+  },
+  {
+   "type": "way",
+   "id": 17254055,
+   "center": {
+    "lat": 49.1989179,
+    "lon": 16.5958319
+   },
+   "tags": {
+    "addr:city": "Brno",
+    "addr:housenumber": "20",
+    "addr:postcode": "62500",
+    "addr:street": "Jihlavská",
+    "amenity": "hospital",
+    "check_date": "2026-09-28",
+    "healthcare": "hospital",
+    "name": "Porodnice Obilní trh",
+    "old_name": "Zemská porodnice",
+    "operator": "FN Bohunice",
+    "source": "cuzk:km",
+    "wikidata": "Q30091778"
+   }
+  },
+  {
+   "type": "way",
+   "id": 23093458,
+   "center": {
+    "lat": 50.0231513,
+    "lon": 14.4636778
+   },
+   "tags": {
+    "addr:city": "Praha",
+    "addr:housenumber": "1958/9",
+    "addr:postcode": "140 21",
+    "addr:street": "Vídeňská",
+    "alt_name": "Institut Klinické a Experimentální Medicíny",
+    "amenity": "hospital",
+    "healthcare": "hospital",
+    "layer": "-1",
+    "name": "IKEM",
+    "name:etymology:wikidata": "Q12021666",
+    "phone": "+420 23 605 1111",
+    "website": "https://www.ikem.cz/cs/",
+    "wikidata": "Q12021666",
+    "wikipedia": "cs:IKEM"
+   }
+  },
+  {
+   "type": "way",
+   "id": 32306964,
+   "center": {
+    "lat": 50.0037918,
+    "lon": 16.2813492
+   },
+   "tags": {
+    "amenity": "hospital",
+    "healthcare": "hospital",
+    "name": "Rehabilitační ústav",
+    "wheelchair": "yes"
+   }
+  },
+  {
+   "type": "way",
+   "id": 34989026,
+   "center": {
+    "lat": 49.1829358,
+    "lon": 16.639589
+   },
+   "tags": {
+    "amenity": "hospital",
+    "email": "sekretariat@pnbrno.cz",
+    "healthcare": "hospital",
+    "name": "Psychiatrická nemocnice Brno",
+    "phone": "+420 548 123 111",
+    "wikidata": "Q27048224"
+   }
+  },
+  {
+   "type": "way",
+   "id": 38585515,
+   "center": {
+    "lat": 50.074638,
+    "lon": 14.4789249
+   },
+   "tags": {
+    "addr:city": "Praha",
+    "addr:housenumber": "1150/50",
+    "addr:postcode": "10000",
+    "addr:street": "Šrobárova",
+    "amenity": "hospital",
+    "beds": "1250",
+    "email": "denisa.licakova@fnkv.cz",
+    "emergency": "yes",
+    "healthcare": "hospital",
+    "healthcare:counselling": "nutrition",
+    "healthcare:speciality": "dermatology;dermatovenereology;emergency;diagnostic_radiology;gastroenterology;infectious_diseases;internal;intensive;occupational;palliative;plastic_surgery;radiology;",
+    "layer": "-1",
+    "loc_name": "Vinohradská nemocnice",
+    "name": "Fakultní nemocnice Královské Vinohrady",
+    "name:ru": "больницы Королевского университета",
+    "opening_hours": "24/7",
+    "phone": "+420 267 16 1111",
+    "website": "http://www.fnkv.cz",
+    "wikidata": "Q11989336"
+   }
+  },
+  {
+   "type": "way",
+   "id": 196680217,
+   "center": {
+    "lat": 49.9652318,
+    "lon": 14.096887
+   },
+   "tags": {
+    "amenity": "hospital",
+    "healthcare": "hospital",
+    "name": "Rehabilitační Nemocnice Beroun",
+    "official_name": "NH Hospital a.s., Nemocnice Hořovice, oddělení ortopedie Beroun",
+    "ref:CZ:uzis": "27872963004000",
+    "ref:zabaged": "60781548479184896",
+    "website": "https://www.nemocnice-beroun.cz/"
+   }
+  },
+  {
+   "type": "way",
+   "id": 237746873,
+   "center": {
+    "lat": 49.8339137,
+    "lon": 14.2866606
+   },
+   "tags": {
+    "amenity": "hospital",
+    "emergency": "no",
+    "healthcare": "hospital",
+    "healthcare:speciality": "oncology;radiology;intensive;surgery;internal;physiotherapy;palliative;pulmonology;endocrinology",
+    "name": "Nemocnice Na Pleši",
+    "operator": "Nemocnice Na Pleši s.r.o.",
+    "operator:type": "private",
+    "website": "https://www.naplesi.cz/"
+   }
+  },
+  {
+   "type": "way",
+   "id": 242634456,
+   "center": {
+    "lat": 50.0281002,
+    "lon": 14.4594847
+   },
+   "tags": {
+    "amenity": "hospital",
+    "emergency": "yes",
+    "healthcare": "hospital",
+    "name": "Thomayerova nemocnice",
+    "old_name": "Masarykovy domovy",
+    "start_date": "1928",
+    "website": "https://www.ftn.cz/",
+    "wikidata": "Q12058918",
+    "wikipedia": "cs:Thomayerova nemocnice"
+   }
+  },
+  {
+   "type": "way",
+   "id": 272536909,
+   "center": {
+    "lat": 49.1853805,
+    "lon": 16.596969
+   },
+   "tags": {
+    "amenity": "hospital",
+    "emergency": "yes",
+    "healthcare": "hospital",
+    "name": "Nemocnice Milosrdných bratří",
+    "name:en": "Brothers of Charity Hospital",
+    "phone": "+420 532 299 111",
+    "website": "http://www.nmbbrno.cz/",
+    "wikidata": "Q27016768"
+   }
+  },
+  {
+   "type": "way",
+   "id": 319062309,
+   "center": {
+    "lat": 50.1362797,
+    "lon": 14.4217757
+   },
+   "tags": {
+    "addr:housenumber": "91",
+    "addr:postcode": "18102",
+    "addr:street": "Ústavní",
+    "alt_name": "Psychiatrická léčebna Bohnice",
+    "amenity": "hospital",
+    "email": "podatelna@bohnice.cz",
+    "emergency": "no",
+    "healthcare": "hospital",
+    "healthcare:speciality": "psychiatry;child_psychiatry",
+    "heritage": "3",
+    "heritage:operator": "NPU",
+    "historic": "heritage",
+    "name": "Psychiatrická nemocnice Bohnice",
+    "phone": "+420284016111",
+    "ref:NPU": "152683",
+    "website": "http://www.plbohnice.cz",
+    "wheelchair": "yes",
+    "wikidata": "Q12047504",
+    "wikipedia": "cs:Psychiatrická nemocnice Bohnice"
+   }
+  },
+  {
+   "type": "way",
+   "id": 380764824,
+   "center": {
+    "lat": 49.1887732,
+    "lon": 16.6015597
+   },
+   "tags": {
+    "amenity": "hospital",
+    "healthcare": "hospital",
+    "name": "FN u sv. Anny",
+    "old_name": "klášter dominikánek",
+    "source": "uhul:ortofoto",
+    "website": "https://www.fnusa.cz/"
+   }
+  },
+  {
+   "type": "relation",
+   "id": 337169,
+   "center": {
+    "lat": 50.0896654,
+    "lon": 14.3610606
+   },
+   "tags": {
+    "amenity": "hospital",
+    "healthcare": "hospital",
+    "name": "Vojenská fakultní nemocnice Praha",
+    "official_name": "Ústřední vojenská nemocnice - Vojenská fakultní nemocnice Praha",
+    "ref:CZ:uzis": "61383082000000",
+    "ref:zabaged": "5900607835602944",
+    "type": "multipolygon",
+    "wikidata": "Q11088520",
+    "wikipedia": "cs:Ústřední vojenská nemocnice"
+   }
+  },
+  {
+   "type": "relation",
+   "id": 3279059,
+   "center": {
+    "lat": 50.0281002,
+    "lon": 14.4594847
+   },
+   "tags": {
+    "amenity": "hospital",
+    "loc_name": "Krčská nemocnice",
+    "name": "Thomayerova nemocnice",
+    "old_name": "Masarykovy domovy",
+    "type": "site",
+    "website": "https://www.ftn.cz/",
+    "wikidata": "Q12058918",
+    "wikipedia": "cs:Thomayerova nemocnice"
+   }
+  },
+  {
+   "type": "relation",
+   "id": 8456973,
+   "center": {
+    "lat": 49.2036449,
+    "lon": 16.6170829
+   },
+   "tags": {
+    "amenity": "hospital",
+    "healthcare": "hospital",
+    "healthcare:speciality": "paediatrics",
+    "name": "Dětská nemocnice",
+    "operator": "FN Bohunice",
+    "type": "multipolygon",
+    "wheelchair": "yes",
+    "wikidata": "Q28092878"
+   }
+  },
+  {
+   "type": "relation",
+   "id": 13062842,
+   "center": {
+    "lat": 50.072772,
+    "lon": 14.3466415
+   },
+   "tags": {
+    "amenity": "hospital",
+    "emergency": "yes",
+    "healthcare": "hospital",
+    "language:physicians:cs": "yes",
+    "language:physicians:en": "yes",
+    "name": "Fakultní Nemocnice Motol a Homolka",
+    "name:de": "Universitätskrankenhaus Motol und Homolka",
+    "short_name": "FN Motol a Homolka",
+    "start_date": "2026-01-01",
+    "type": "multipolygon",
+    "website": "https://fnmotol.cz/",
+    "wheelchair": "yes",
+    "wikidata": "Q11989409",
+    "wikipedia": "cs:Fakultní nemocnice Motol a Homolka"
+   }
+  }
+ ]
+}

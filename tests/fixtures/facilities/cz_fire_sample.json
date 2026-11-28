@@ -1,0 +1,92 @@
+{
+ "version": 0.6,
+ "generator": "Overpass API (fixture)",
+ "elements": [
+  {
+   "type": "way",
+   "id": 9100001,
+   "center": {
+    "lat": 50.056,
+    "lon": 14.319
+   },
+   "tags": {
+    "amenity": "fire_station",
+    "name": "Hasičský záchranný sbor hl. m. Prahy, stanice Řepy",
+    "operator": "HZS hl. m. Prahy"
+   }
+  },
+  {
+   "type": "node",
+   "id": 9100002,
+   "lat": 50.19,
+   "lon": 14.5,
+   "tags": {
+    "amenity": "fire_station",
+    "name": "SDH Líbeznice"
+   }
+  },
+  {
+   "type": "node",
+   "id": 9100003,
+   "lat": 49.9,
+   "lon": 14.2,
+   "tags": {
+    "amenity": "fire_station",
+    "name": "Sbor dobrovolných hasičů Hrušky"
+   }
+  },
+  {
+   "type": "node",
+   "id": 9100004,
+   "lat": 50.44,
+   "lon": 14.94,
+   "tags": {
+    "amenity": "fire_station",
+    "name": "HZS podniku Škoda Auto",
+    "operator": "Škoda Auto a.s."
+   }
+  },
+  {
+   "type": "node",
+   "id": 9100005,
+   "lat": 50.04,
+   "lon": 14.35,
+   "tags": {
+    "amenity": "fire_station",
+    "name": "Hasičská zbrojnice Jinonice",
+    "operator": "HZS Praha"
+   }
+  },
+  {
+   "type": "node",
+   "id": 9100006,
+   "lat": 49.95,
+   "lon": 14.7,
+   "tags": {
+    "amenity": "fire_station",
+    "name": "Požární stanice"
+   }
+  },
+  {
+   "type": "node",
+   "id": 9100007,
+   "lat": 51.045,
+   "lon": 13.75,
+   "tags": {
+    "amenity": "fire_station",
+    "name": "Berufsfeuerwehr Dresden-Altstadt"
+   }
+  },
+  {
+   "type": "node",
+   "id": 9100008,
+   "lat": 50.0,
+   "lon": 14.0,
+   "tags": {
+    "amenity": "fire_station",
+    "name": "Stará hasičárna",
+    "abandoned": "yes"
+   }
+  }
+ ]
+}
