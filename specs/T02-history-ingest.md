@@ -1,5 +1,5 @@
 # T02 Historical ADS-B ingest: adsb.lol heatmap slots to state-vector Parquet
-Status: approved
+Status: done
 Brief: A CLI and library that downloads only the needed half-hour heatmap slots from the adsb.lol `globe_history_*` release tars with HTTP Range requests (resumable, cached), keeps positions within ~100 km of the monitored airfields, and writes T03-schema state vectors to Parquet. Feeds the backtest (T06) and the airport_disruption detector (T04/T05).
 
 Facts marked **[verified]** were checked by the spec writer or the reviewer on 27-28 Nov 2026 against the real files or APIs (sample file: 2025-09-22 `heatmap/03.bin.ttf`, 13.0 MB, left by T00). **[readsb]** = read from readsb source (`globe_index.c`, `readsb.h`). **[unverified]** = assumption.
@@ -713,3 +713,12 @@ T02a (implementer, 28 Nov 2026):
 - **TOTAL lines.** When the selected plan's label is already `core` or `all`, `format_plan` prints that total once instead of repeating it, so `plan --events core` shows two TOTAL lines. If the ground truth lacks a `core` id, the extra `TOTAL core` line is omitted with a stderr warning (the selected plan still errors with exit 2 when it needs `core`).
 - **`fetch` in T02a.** It validates the selection (exit 2 with the `--events core|all` hint), prints the plan, and exits 2 with "fetch needs T02b" (including `--dry-run`).
 - `plan` default log level is WARNING (`--log-level`).
+
+T02b (implementer, 28 Nov 2026):
+- **`fetch_plan` runs every plan item**, not only `todo` ones: finished slots come back as `skipped_done` (no network), `out_of_coverage` ones are reported as such. This is what makes "a second invocation prints skipped_done" true; `progress` totals count all items.
+- **Extra exception `GitHubUnavailable`** (no network or an unexpected HTTP answer from GitHub). Like `GitHubRateLimited` it propagates out of `fetch_plan`/`exact_sizes` and the CLI exits 3; `AssetNotFound`, `DownloadError`, `RangeNotSupported` and `TarFormatError` become `failed` slot results.
+- **`plan --exact`** replaces sizes of the selected plan only; the `core` and `all` TOTAL lines stay estimates (exact sizes for 33 days would cost about 1,900 header reads).
+- **`GitHubClient.client`** is a public attribute (the `RangeReader` streams through it). A day whose release cannot be resolved is remembered in memory for the rest of the run so its other slots do not repeat the API call.
+- **Forced signed-URL refresh** sleeps between HEADs only while attempts remain (`max_retries` HEADs in total, `max_retries - 1` sleeps). A forced URL that answers 403 again counts as one failed attempt, as specified.
+- **`testing.py`** also has `make_settings`, `synthetic_heatmaps` and `RecordedRequest`; fake bodies are streamed (`SyncByteStream`) because a mock response built from `content=` cannot be read with `iter_raw`. The fake tars are ustar, the real ones are GNU.
+- **Smoke fetch** (real network, once): `fetch --date 2025-09-22 --slots 35` downloaded 23.0 MB in 8.6 s and wrote 3,079 EKCH rows (59 aircraft); the rerun made 0 network calls.

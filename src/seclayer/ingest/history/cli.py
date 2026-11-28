@@ -1,4 +1,4 @@
-"""python -m seclayer.ingest.history plan|fetch. T02a implements `plan`; `fetch` arrives with T02b."""
+"""python -m seclayer.ingest.history plan|fetch."""
 
 from __future__ import annotations
 
@@ -13,6 +13,8 @@ from pydantic import ValidationError
 
 from .config import HistorySettings
 from .groundtruth import DEFAULT_GROUND_TRUTH, GroundTruthError, GroundTruthEvent, load_ground_truth, select_events
+from .fetch import HistoryFetcher, SlotResult
+from .github import GitHubRateLimited, GitHubUnavailable
 from .plan import Plan, build_adhoc_plan, build_plan, format_plan, parse_slot_spec
 
 
@@ -31,7 +33,7 @@ def _parser() -> argparse.ArgumentParser:
         s.add_argument("--data-dir", type=Path)
         s.add_argument("--log-level", default="WARNING")
         if name == "plan":
-            s.add_argument("--exact", action="store_true", help="use tar sizes (needs T02b)")
+            s.add_argument("--exact", action="store_true", help="replace estimates by tar sizes (uses the network)")
         else:
             s.add_argument("--keep-raw", action="store_true")
             s.add_argument("--dry-run", action="store_true")
@@ -100,7 +102,7 @@ def _run(argv: Sequence[str] | None) -> int:
     overrides: dict = {}
     for field, value in (
         ("data_dir", args.data_dir), ("radius_km", args.radius_km), ("pad_hours", args.pad_hours),
-        ("baseline_weeks", args.baseline_weeks),
+        ("baseline_weeks", args.baseline_weeks), ("keep_raw", getattr(args, "keep_raw", None) or None),
     ):
         if value is not None:
             overrides[field] = value
@@ -112,10 +114,48 @@ def _run(argv: Sequence[str] | None) -> int:
         selected, core, all_ = _plans(args, settings)
     except (GroundTruthError, ValueError) as e:
         return _err(str(e))
-    if args.cmd == "plan":
-        if args.exact:
-            return _err("plan --exact needs T02b")
+    try:
+        if args.cmd == "plan":
+            if args.exact:
+                fetcher = HistoryFetcher(settings)
+                try:
+                    selected = selected.with_exact_sizes(fetcher.exact_sizes(selected))
+                finally:
+                    fetcher.close()
+            print(format_plan(selected, core=core, all_=all_))
+            return 0
         print(format_plan(selected, core=core, all_=all_))
-        return 0
-    print(format_plan(selected, core=core, all_=all_))
-    return _err("fetch needs T02b")
+        if args.dry_run:
+            return 0
+        fetcher = HistoryFetcher(settings)
+        try:
+            summary = fetcher.fetch_plan(selected, progress=_progress)
+        finally:
+            fetcher.close()
+    except (GitHubRateLimited, GitHubUnavailable) as e:
+        print(f"GitHub unusable: {e}", file=sys.stderr)
+        return 3
+    return _summary(summary)
+
+
+def _progress(r: SlotResult, n: int, total: int) -> None:
+    rows = " ".join(f"{k}={v}" for k, v in r.rows.items())
+    print(
+        f"[{n:>3}/{total}] {r.key.day} slot {r.key.slot:>2} {r.key.start:%H:%M}Z  {r.status:<18} "
+        f"{r.bytes_downloaded / 1e6:6.1f} MB {r.elapsed_s:6.1f} s  {rows}{'  ' + r.error if r.error else ''}",
+        file=sys.stderr,
+    )
+
+
+def _summary(summary) -> int:
+    counts: dict[str, int] = {}
+    for r in summary.results:
+        counts[r.status] = counts.get(r.status, 0) + 1
+    print(
+        f"done: {', '.join(f'{k} {v}' for k, v in sorted(counts.items())) or 'nothing to do'}; "
+        f"{summary.bytes_downloaded / 1e6:.1f} MB in {summary.elapsed_s:.1f} s"
+    )
+    for r in summary.results:
+        if r.status == "failed":
+            print(f"FAILED {r.key.day} slot {r.key.slot}: {r.error}")
+    return 0 if summary.ok else 1
