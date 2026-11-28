@@ -9,6 +9,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from collections.abc import Sequence
 from typing import Protocol
 
 import httpx
@@ -144,16 +145,24 @@ class LivePoller:
         self.pending_rows = 0
         self._serving: str | None = None
         self._last_burn_log = float("-inf")
-        if len(self.points) * self.providers[0].min_gap_s > settings.interval_s:
+        self._warn_if_slow()
+
+    def set_points(self, points: Sequence[Point]) -> None:
+        """Replace the polled points. Keeps provider cooldowns, deduper and buffer. Call only from the thread that calls poll_once."""
+        self.points = list(points)
+        self._warn_if_slow()
+
+    def _warn_if_slow(self) -> None:
+        if len(self.points) * self.providers[0].min_gap_s > self.settings.interval_s:
             log.warning(
                 "%d points x %.1fs min gap exceeds interval_s=%.1f; cycles will run back to back",
-                len(self.points), self.providers[0].min_gap_s, settings.interval_s,
+                len(self.points), self.providers[0].min_gap_s, self.settings.interval_s,
             )
 
     # ---- cycle -------------------------------------------------------------
     def poll_once(self) -> list[PointReport]:
         reports: list[PointReport] = []
-        for point in self.points:
+        for point in list(self.points):
             request_started_at = self.clock.now()
             result = self._fetch_with_fallback(point)
             if result is None:

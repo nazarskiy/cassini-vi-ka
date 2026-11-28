@@ -12,17 +12,23 @@ from seclayer.store import EventStore
 from seclayer.testing import make_event
 
 
-def test_default_airfields_cover_each_monitored_point_once():
+def test_default_config_has_no_seed_airfields_and_registry_seeds_monitored(tmp_path):
     from seclayer.airfields import MONITORED
-    from seclayer.ingest.live import build_points
 
-    points = build_points(LiveRunnerConfig().airfields, (), 40)
-    assert [p.name for p in points] == list(MONITORED)
+    assert LiveRunnerConfig().airfields == ()
+    runner = LiveRunner(Settings(data_dir=tmp_path), IngestSettings(), LiveRunnerConfig(),
+                        providers=[_stub_provider()], clock=_FakeClock())
+    runner._poller = LivePoller([], runner.providers, runner.ingest_settings, tmp_path, clock=runner.clock)
+    runner._sync_points()
+    assert [p.name for p in runner._poller.points] == list(MONITORED)
+    runner._poller.client.close()
 
 
 def test_invalid_airfields_fail_fast(tmp_path):
-    with pytest.raises(ValueError, match="MONITORED"):
+    with pytest.raises(ValueError, match="unknown airfield"):
         LiveRunner(Settings(data_dir=tmp_path), IngestSettings(), LiveRunnerConfig(("BOGUS",)))
+    with pytest.raises(ValueError, match="unknown airfield"):
+        LiveRunner(Settings(data_dir=tmp_path), IngestSettings(), LiveRunnerConfig(("ZZZZ",)))
 
 
 def test_append_new_returns_only_events_committed_under_lock(tmp_path):
@@ -116,8 +122,8 @@ def test_live_runner_cycle_flushes_and_detects(tmp_path, monkeypatch):
     detected = []
     monkeypatch.setattr(runner, "_detect", lambda now, intervals=None: detected.append((now, intervals)))
     runner._app = object()
-    runner._poller = LivePoller(__import__("seclayer.ingest.live", fromlist=["x"]).build_points(("EKCH",), (), 40),
-                                runner.providers, runner.ingest_settings, tmp_path, clock=runner.clock)
+    runner._poller = LivePoller([], runner.providers, runner.ingest_settings, tmp_path, clock=runner.clock)
+    runner._sync_points()
     runner._cycle()
     assert len(detected) == 1
     assert runner._poller.pending_rows == 0 and runner._poller.last_flush_ok
@@ -150,8 +156,8 @@ def _demo_runner(tmp_path, **cfg):
     disp = Disp()
     state = type("S", (), {"event_store": EventStore(tmp_path / "events"), "dispatcher": disp, "evidence_store": None})()
     runner._app = type("A", (), {"state": state})()
-    runner._poller = LivePoller(__import__("seclayer.ingest.live", fromlist=["x"]).build_points(("EKCH",), (), 40),
-                                runner.providers, runner.ingest_settings, tmp_path, clock=runner.clock)
+    runner._poller = LivePoller([], runner.providers, runner.ingest_settings, tmp_path, clock=runner.clock)
+    runner._sync_points()
     return runner, disp
 
 

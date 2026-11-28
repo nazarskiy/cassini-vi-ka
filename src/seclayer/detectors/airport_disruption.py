@@ -49,6 +49,7 @@ from seclayer.models import (
     new_event_id,
     utcnow,
 )
+from seclayer.sites import lookup_airfield
 from seclayer.store import MAX_LIMIT, EventStore
 
 log = logging.getLogger("seclayer.airport_disruption")
@@ -88,8 +89,20 @@ class DisruptionRunReport:
     series: pl.DataFrame = field(default_factory=lambda: pl.DataFrame(schema=BASELINE_SCHEMA))
 
 
-def other_monitored(airfield: Airfield) -> list[Airfield]:
-    return [field for code, field in MONITORED.items() if code != airfield.icao]
+def resolve_airfield(icao: str, known: Mapping[str, Airfield] | None = None) -> Airfield:
+    """known first, then sites.lookup_airfield (MONITORED, then catalog). Raises KeyError(icao) if unknown."""
+    if known is not None and icao in known:
+        return known[icao]
+    found = lookup_airfield(icao)
+    if found is None:
+        raise KeyError(icao)
+    return found
+
+
+def other_monitored(airfield: Airfield, known: Mapping[str, Airfield] | None = None) -> list[Airfield]:
+    """known=None -> MONITORED minus airfield. Else the values of ``known`` minus airfield."""
+    source = MONITORED if known is None else known
+    return [field for code, field in source.items() if code != airfield.icao]
 
 
 def select_track_states(states: pl.DataFrame, manoeuvres: pl.DataFrame, cand: Candidate,
@@ -178,9 +191,10 @@ def build_event(cand: Candidate, *, run_id: str, detected_at: datetime | None = 
                 evidence: EvidenceWriter | None = None, states: pl.DataFrame | None = None,
                 manoeuvres: pl.DataFrame | None = None, hourly: pl.DataFrame | None = None,
                 chips: Sequence[Chip] = (), source_names: Sequence[str] = (),
-                baseline_sources: Sequence[str] = (), config: DisruptionConfig = DisruptionConfig()) -> Event:
+                baseline_sources: Sequence[str] = (), config: DisruptionConfig = DisruptionConfig(),
+                airfields: Mapping[str, Airfield] | None = None) -> Event:
     now = (detected_at or utcnow()).astimezone(UTC)
-    af = MONITORED[cand.airfield]
+    af = resolve_airfield(cand.airfield, airfields)
     evidences: list[Evidence] = []
     if evidence is not None:
         if states is not None and manoeuvres is not None:
@@ -265,17 +279,17 @@ def suppress_continuations(cands: Sequence[Candidate], store: EventStore) -> tup
     return out, suppressed
 
 
-def link_related(events: Sequence[Event]) -> list[Event]:
+def link_related(events: Sequence[Event], airfields: Mapping[str, Airfield] | None = None) -> list[Event]:
     linked = list(events)
     for index, first in enumerate(linked):
-        first_af = MONITORED[first.subject.airfield]
+        first_af = resolve_airfield(first.subject.airfield, airfields)
         related = list(first.related)
         for other_index, second in enumerate(linked):
             if index == other_index or first.subject.airfield == second.subject.airfield:
                 continue
             if first.time.start > second.time.end or second.time.start > first.time.end:
                 continue
-            second_af = MONITORED[second.subject.airfield]
+            second_af = resolve_airfield(second.subject.airfield, airfields)
             lat1, lat2 = math.radians(first_af.lat), math.radians(second_af.lat)
             dlat = lat2 - lat1
             dlon = math.radians(second_af.lon - first_af.lon)
@@ -368,7 +382,8 @@ def _report_for(cands: Sequence[Candidate], series: pl.DataFrame, airfields: lis
                 source_names: Sequence[str], baseline_sources: Sequence[str], run_id: str,
                 detected_at: datetime | None, store: EventStore | None, evidence: EvidenceWriter | None,
                 config: DisruptionConfig, dry_run: bool, bypass_guard: bool,
-                with_chips: bool = False, copernicus: CopernicusClient | None = None) -> DisruptionRunReport:
+                with_chips: bool = False, copernicus: CopernicusClient | None = None,
+                airfields_by_icao: Mapping[str, Airfield] | None = None) -> DisruptionRunReport:
     report = DisruptionRunReport(airfields=airfields, candidates=len(cands), series=series)
     viable = [c for c in cands if c.confidence >= config.min_confidence]
     report.suppressed_low_confidence = len(cands) - len(viable)
@@ -382,12 +397,13 @@ def _report_for(cands: Sequence[Candidate], series: pl.DataFrame, airfields: lis
     for cand, related_ids in selected:
         chips: Sequence[Chip] = ()
         if with_chips and isinstance(evidence, EvidenceStore) and not dry_run:
-            chips = fetch_chips(evidence, when=cand.start, airfield=cand.airfield, client=copernicus)
+            chips = fetch_chips(evidence, when=cand.start, airfield=cand.airfield, client=copernicus,
+                                site=resolve_airfield(cand.airfield, airfields_by_icao))
         event = build_event(cand, run_id=run_id, detected_at=detected_at, evidence=evidence, states=states,
                             manoeuvres=manoeuvres, hourly=hourly, chips=chips, source_names=observed_sources,
-                            baseline_sources=_candidate_sources(cand), config=config)
+                            baseline_sources=_candidate_sources(cand), config=config, airfields=airfields_by_icao)
         events.append(event.model_copy(update={"related": related_ids}))
-    report.events = link_related(events)
+    report.events = link_related(events, airfields_by_icao)
     if store is not None and not dry_run:
         report.inserted = store.append(report.events)
     return report
@@ -448,7 +464,7 @@ def run_backtest_event(event: GroundTruthEvent, *, data_dir: Path, store: EventS
                          source_names=["adsb.lol-history"], baseline_sources=_baseline_sources(history),
                          run_id=run_id or f"backtest-{event.event_id}", detected_at=detected_at,
                          store=store, evidence=evidence, config=config, dry_run=dry_run,
-                         bypass_guard=bypass_guard, with_chips=with_chips, copernicus=copernicus)
+                         bypass_guard=bypass_guard, with_chips=with_chips, copernicus=copernicus, airfields_by_icao=in_call)
     report.series_rows = series_rows
     return report
 
@@ -459,19 +475,23 @@ def run_window(states: pl.DataFrame | pl.LazyFrame, now: datetime, *, store: Eve
                weeks: int = DEFAULT_BASELINE_WEEKS, track_config: TrackConfig = DEFAULT_CONFIG,
                config: DisruptionConfig = DisruptionConfig(), evidence: EvidenceWriter | None = None,
                with_chips: bool = False, copernicus: CopernicusClient | None = None,
-               run_id: str | None = None, persist: bool = True, bypass_guard: bool = False) -> DisruptionRunReport:
+               run_id: str | None = None, persist: bool = True, bypass_guard: bool = False,
+               airfield_objects: Mapping[str, Airfield] | None = None) -> DisruptionRunReport:
     if now.tzinfo is None or now.utcoffset() is None:
         raise ValueError("now must be timezone-aware")
     now = now.astimezone(UTC)
     start = _floor_hour(now - lookback)
-    chosen = list(airfields or MONITORED.keys())
-    selected_fields = [MONITORED[a] for a in chosen]
+    chosen = list(MONITORED) if airfields is None else list(airfields)
+    if not chosen:
+        return DisruptionRunReport(airfields=[], skipped={})
+    selected_fields = [resolve_airfield(a, airfield_objects) for a in chosen]
+    in_call = {a.icao: a for a in selected_fields}
     hourly_parts: list[pl.DataFrame] = []
     maneuver_parts: list[pl.DataFrame] = []
     for af in selected_fields:
         intervals = data_intervals.get(af.icao, ()) if isinstance(data_intervals, Mapping) else data_intervals
         fr = compute_airfield_features(states, af, config=track_config, start=start, end=now,
-                                       data_intervals=intervals, other_airfields=other_monitored(af), densify=True)
+                                       data_intervals=intervals, other_airfields=other_monitored(af, in_call), densify=True)
         hourly_parts.append(fr.hourly)
         maneuver_parts.append(fr.manoeuvres)
     hourly = pl.concat(hourly_parts) if hourly_parts else empty_hourly()

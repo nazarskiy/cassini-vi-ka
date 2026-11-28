@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import re
 import threading
 import uuid
 from collections.abc import Sequence
@@ -27,20 +28,29 @@ from seclayer.detectors.watchlist_flight import (
     synthetic_replay_states,
     synthetic_watchlist,
 )
-from seclayer.ingest.live import build_points
 from seclayer.ingest.poller import Clock, LivePoller, SystemClock
-from seclayer.ingest.providers import ReadsbProvider, build_providers
+from seclayer.ingest.providers import Point, ReadsbProvider, build_providers
 from seclayer.ingest.settings import IngestSettings
+from seclayer.sites import (
+    AIRFIELD_RADIUS_RANGE,
+    SiteExists,
+    SiteRegistry,
+    SiteRegistryError,
+    lookup_airfield,
+)
 from seclayer.store import EventStore
 from seclayer.watchlist.build import load_watchlist, load_watchlist_meta
 
 log = logging.getLogger(__name__)
 
+CHAIN_MARGIN_S = 5.0
+_ICAO_RE = re.compile(r"^[A-Z]{4}$")
+
 
 @dataclass(frozen=True)
 class LiveRunnerConfig:
-    airfields: tuple[str, ...] = tuple(MONITORED)
-    radius_nm: float = 40.0
+    airfields: tuple[str, ...] = ()  # seeds: ICAOs that must exist in the registry at startup
+    radius_nm: float = 40.0  # radius used only for airfields this config adds to the registry
     lookback: timedelta = timedelta(hours=6)
     interval_s: float | None = None
     demo_replay: str | None = None  # registration of the synthetic aircraft (XX-SYN01); None = off
@@ -65,10 +75,18 @@ class _DispatchStore:
 
 class LiveRunner:
     def __init__(self, settings: Settings, ingest_settings: IngestSettings, config: LiveRunnerConfig,
-                 *, providers: Sequence[ReadsbProvider] | None = None, clock: Clock | None = None) -> None:
+                 *, providers: Sequence[ReadsbProvider] | None = None, clock: Clock | None = None,
+                 registry: SiteRegistry | None = None) -> None:
+        self._registry = registry if registry is not None else SiteRegistry.from_settings(settings)
         fields = tuple(str(x).upper() for x in config.airfields)
-        if not fields or len(set(fields)) != len(fields) or any(x not in MONITORED for x in fields):
-            raise ValueError("airfields must be a non-empty unique subset of MONITORED ICAOs")
+        if len(set(fields)) != len(fields):
+            raise ValueError("duplicate airfield")
+        for icao in fields:
+            if not _ICAO_RE.match(icao) or (lookup_airfield(icao) is None and self._registry.get_airfield(icao) is None):
+                raise ValueError(f"unknown airfield: {icao}")
+        lo, hi = AIRFIELD_RADIUS_RANGE
+        if not lo <= config.radius_nm <= hi:
+            raise ValueError("radius_nm out of range")
         interval = config.interval_s if config.interval_s is not None else ingest_settings.interval_s
         if interval <= 0:
             raise ValueError("interval_s must be > 0")
@@ -98,13 +116,81 @@ class LiveRunner:
         self._chain: dict[str, datetime] = {}
         self._watchlist: pl.DataFrame | None = None
         self._watchlist_meta = None
+        self._sites: dict = {}
+        self._seen_rev: int | None = None
+        self._status: dict[str, dict] = {}
+        self._status_lock = threading.Lock()
+        self._last_slow_warn = float("-inf")
+        self._last_cycle_s = 0.0
+        self._seed_registry(fields)
+
+    @property
+    def registry(self) -> SiteRegistry:
+        return self._registry
+
+    def _seed_registry(self, fields: Sequence[str]) -> None:
+        for icao in fields:
+            if self._registry.get_airfield(icao) is not None:
+                continue
+            try:
+                self._registry.add_airfield(icao, radius_nm=self.config.radius_nm)
+            except SiteExists:
+                pass
+            except SiteRegistryError as exc:
+                log.warning("could not seed airfield %s into the registry: %s", icao, exc)
+
+    def airfield_poll_status(self) -> dict[str, dict]:
+        with self._status_lock:
+            return {k: dict(v) for k, v in self._status.items()}
+
+    def _sync_points(self) -> None:
+        assert self._poller is not None
+        rev = self._registry.revision  # read BEFORE listing
+        if rev == self._seen_rev:
+            return
+        sites = self._registry.list_airfields()
+        self._seen_rev = rev
+        old = set(self._sites)
+        self._sites = {s.icao: s for s in sites}
+        points: list[Point] = []
+        bad: set[str] = set()
+        for s in sites:
+            try:
+                points.append(Point(s.icao, s.lat, s.lon, s.radius_nm))
+            except ValueError:
+                log.error("airfield %s has an invalid radius %s; skipped", s.icao, s.radius_nm)
+                bad.add(s.icao)
+        self._poller.set_points(points)
+        for k in list(self._chain):
+            if k not in self._sites:
+                del self._chain[k]
+        with self._status_lock:
+            new_status: dict[str, dict] = {}
+            for s in sites:
+                entry = self._status.get(s.icao)
+                if entry is None:
+                    entry = {"radius_nm": s.radius_nm, "last_poll_at": None, "last_success_at": None,
+                             "provider": None, "rows_new": None, "ok": None, "consecutive_failures": 0}
+                    if s.icao in bad:
+                        entry["ok"] = False
+                else:
+                    entry = dict(entry, radius_nm=s.radius_nm)
+                new_status[s.icao] = entry
+            self._status = new_status
+        added, removed = sorted(set(self._sites) - old), sorted(old - set(self._sites))
+        log.info("monitored airfields changed (revision %d): +%s -%s", rev, ",".join(added), ",".join(removed))
+        if not sites:
+            log.warning("no monitored airfields; airport_disruption idle")
 
     def start(self, app) -> None:
         if self._thread is not None:
             return
         self._app = app
-        points = build_points(self.config.airfields, (), self.config.radius_nm)
-        self._poller = LivePoller(points, self.providers, self.ingest_settings, self.settings.data_dir, clock=self.clock)
+        self._poller = LivePoller([], self.providers, self.ingest_settings, self.settings.data_dir, clock=self.clock)
+        if getattr(app, "state", None) is not None:
+            app.state.live_runner = self
+        self._seen_rev = None
+        self._sync_points()
         try:
             self._watchlist = load_watchlist(self.settings.data_dir)
             self._watchlist_meta = load_watchlist_meta(self.settings.data_dir)
@@ -133,6 +219,11 @@ class LiveRunner:
                 cycle_started = poller.clock.monotonic()
                 self._cycle()
                 self._maybe_demo_replay()
+                cycle_s = poller.clock.monotonic() - cycle_started
+                if cycle_s > self.interval_s and poller.clock.monotonic() - self._last_slow_warn >= 60.0:
+                    self._last_slow_warn = poller.clock.monotonic()
+                    log.warning("live cycle took %.1f s for %d airfields, longer than interval_s=%.1f s; "
+                                "cycles run back to back", cycle_s, len(self._sites), self.interval_s)
                 if self._stop.is_set():
                     break
                 wait = max(0.0, self.interval_s - (poller.clock.monotonic() - cycle_started))
@@ -150,25 +241,46 @@ class LiveRunner:
     def _cycle(self) -> None:
         assert self._poller is not None
         poller = self._poller
+        self._sync_points()
+        t0 = poller.clock.monotonic()
         reports = poller.poll_once()
-        intervals: dict[str, list[DataInterval]] = {key: [] for key in self.config.airfields}
+        cycle_s = poller.clock.monotonic() - t0
+        tolerance_s = max(2 * self.interval_s, 2 * self._last_cycle_s + CHAIN_MARGIN_S)
+        self._last_cycle_s = cycle_s
+        intervals: dict[str, list[DataInterval]] = {key: [] for key in self._sites}
         for report in reports:
+            if report.point not in self._sites:
+                continue
             if report.provider is None or report.response_at is None or report.request_started_at is None:
                 self._chain.pop(report.point, None)
+                self._note_status(report.point, ok=False, at=poller.clock.now())
                 log.info("live poll %s failed/cooling down", report.point)
                 continue
             prev = self._chain.get(report.point)
             # Treat samples as successful-response observations: continuity runs from the
             # prior completion to this request start, excluding time in flight.
-            if prev is not None and report.request_started_at >= prev and (report.request_started_at - prev).total_seconds() <= 2 * self.interval_s:
+            if prev is not None and report.request_started_at >= prev and (report.request_started_at - prev).total_seconds() <= tolerance_s:
                 intervals[report.point].append((prev, report.request_started_at))
             self._chain[report.point] = report.response_at
+            self._note_status(report.point, ok=True, at=report.response_at, provider=report.provider, rows=report.rows_new)
             log.info("live poll %s succeeded provider=%s rows=%d", report.point, report.provider, report.rows_new)
         poller.flush()
         if not poller.last_flush_ok or poller.pending_rows:
             log.error("live detector cycle skipped: state flush failed or %d rows remain", poller.pending_rows)
             return
         self._detect(poller.clock.now(), intervals)
+
+    def _note_status(self, icao: str, *, ok: bool, at: datetime, provider: str | None = None, rows: int | None = None) -> None:
+        with self._status_lock:
+            entry = self._status.get(icao)
+            if entry is None:
+                return
+            entry["last_poll_at"] = at
+            entry["ok"] = ok
+            if ok:
+                entry.update(last_success_at=at, provider=provider, rows_new=rows, consecutive_failures=0)
+            else:
+                entry["consecutive_failures"] += 1
 
     def _maybe_demo_replay(self) -> None:
         """Opt-in: emit the labelled synthetic watchlist event through the normal store + dispatch path."""
@@ -201,11 +313,15 @@ class LiveRunner:
         adapter = _DispatchStore(self._app.state.event_store)
         try:
             adapter.new.clear()
-            report = run_window(states, now, store=adapter, data_dir=self.settings.data_dir,
-                                airfields=self.config.airfields, lookback=self.config.lookback,
-                                data_intervals=intervals or {}, evidence=self._app.state.evidence_store,
-                                persist=True, run_id=self.process_run_id)
-            for field, reason in report.skipped.items():
+            report = None
+            if self._sites:
+                report = run_window(
+                    states, now, store=adapter, data_dir=self.settings.data_dir,
+                    airfields=list(self._sites), lookback=self.config.lookback,
+                    data_intervals=intervals or {}, evidence=self._app.state.evidence_store,
+                    persist=True, run_id=self.process_run_id,
+                    airfield_objects={i: x.as_airfield() for i, x in self._sites.items()})
+            for field, reason in (report.skipped.items() if report is not None else ()):
                 log.info("airport disruption skipped %s: %s", field, reason)
             self._app.state.dispatcher.dispatch(adapter.new)
         except Exception:
@@ -252,10 +368,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.port: update["port"] = args.port
     if update: settings = settings.model_copy(update=update)
     ingest = IngestSettings()
-    config = LiveRunnerConfig(tuple(args.airfield) if args.airfield else tuple(MONITORED), args.radius_nm, interval_s=args.interval_s,
+    config = LiveRunnerConfig(tuple(args.airfield), args.radius_nm, interval_s=args.interval_s,
                                demo_replay=args.demo_replay, demo_replay_delay_s=args.demo_replay_delay_s,
                                demo_replay_every_s=args.demo_replay_every_s)
-    runner = LiveRunner(settings, ingest, config)
+    registry = SiteRegistry.from_settings(settings)
+    runner = LiveRunner(settings, ingest, config, registry=registry)
     extensions: list[Extension] = []
     try:
         from seclayer.api.mcp_server import mount_mcp
@@ -267,7 +384,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     from seclayer.a2a_agent.mount import mount_a2a
     extensions.append(mount_a2a)
     extensions.append(live_runner_extension(runner))
-    app = create_app(settings, extensions=extensions)
+    app = create_app(settings, extensions=extensions, site_registry=registry)
     uvicorn.run(app, host=settings.host, port=settings.port, log_level=settings.log_level.lower())
     return 0
 

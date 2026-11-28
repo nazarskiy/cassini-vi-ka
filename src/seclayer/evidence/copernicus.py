@@ -25,11 +25,12 @@ from typing import Any
 
 import httpx
 
-from seclayer.airfields import MONITORED
+from seclayer.airfields import Airfield
 from seclayer.config import Settings, get_settings
 from seclayer.evidence.canonical import canonical_json_bytes, iso_ms
 from seclayer.evidence.store import EvidenceStore
 from seclayer.models import Evidence, EvidenceKind, Source, utcnow
+from seclayer.sites import lookup_airfield
 
 log = logging.getLogger("seclayer.evidence.copernicus")
 
@@ -520,6 +521,7 @@ def fetch_chips(
     airfield: str | None = None,
     point: tuple[float, float] | None = None,
     client: CopernicusClient | None = None,
+    site: Airfield | None = None,
 ) -> list[Chip]:
     """Phase 1: zero or one chip (S2). Never raises for network, auth, API or no-scene problems."""
     if (airfield is None) == (point is None):
@@ -527,10 +529,9 @@ def fetch_chips(
     if when.tzinfo is None or when.utcoffset() is None:
         raise ValueError("when must be timezone-aware")
     if airfield is not None:
-        try:
-            af = MONITORED[airfield]
-        except KeyError:
-            raise ValueError(f"unknown airfield: {airfield!r}") from None
+        af = site or lookup_airfield(airfield)
+        if af is None:
+            raise ValueError(f"unknown airfield: {airfield!r}")
         lat, lon = af.lat, af.lon
         place = airfield
     else:
@@ -664,7 +665,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return usage("--time must carry a zone or Z")
     point: tuple[float, float] | None = None
     if ns.airfield is not None:
-        if ns.airfield not in MONITORED:
+        if lookup_airfield(ns.airfield) is None:
             return usage(f"unknown airfield: {ns.airfield!r}")
     else:
         try:
