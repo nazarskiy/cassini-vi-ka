@@ -48,7 +48,18 @@ curl -s 127.0.0.1:8211/api/status
 UI: open http://127.0.0.1:8211/ (HTTP 200 text/html verified by curl; not visually checked in a browser by this task).
 
 ## 3. T3: make an alert fire
-Replay (T08 synthetic aircraft XX-SYN01, visibly labelled SYNTHETIC) writes an event into the layer store:
+**Preferred (real webhook path, T07b).** Start T1 with the in-process synthetic replay, then start T2 (the alerts app must be up and subscribed before the delay ends):
+```bash
+SECLAYER_DATA_DIR=$S/layer SECLAYER_API_KEY=demo-key \
+  .venv/bin/python -m seclayer.live_runner --airfield LKPR --port 8210 \
+  --demo-replay XX-SYN01 --demo-replay-delay-s 60 [--demo-replay-every-s 120]
+# WARNING DEMO REPLAY ENABLED: synthetic watchlist_flight event for XX-SYN01 (SYNTHETIC, not a real detection) after 60 s, once
+# WARNING demo replay: SYNTHETIC event(s) emitted=1 dispatched=1
+curl -s 127.0.0.1:8211/api/status   # last_webhook_at set, alerts_new 2 (checked with ALERTS_BACKFILL_INTERVAL_S=600, so not backfill)
+```
+The layer process detects, appends to its own EventStore and dispatches the signed webhook. The event stays labelled SYNTHETIC (summary prefix, `synthetic-` run_id, source `synthetic-replay`). Off unless the flag is given. Verified 28 Nov: `last_webhook_at` 10:18:05Z, 2 alerts.
+
+**Fallback (separate process, no layer webhook).** Replay (T08 synthetic aircraft XX-SYN01, visibly labelled SYNTHETIC) writes an event into the layer store:
 ```bash
 SECLAYER_DATA_DIR=$S/layer .venv/bin/python -m seclayer.detectors.watchlist_flight replay --data-dir $S/layer [--allow-repeat]
 # candidates=1 suppressed=0 inserted=1

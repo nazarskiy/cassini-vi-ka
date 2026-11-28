@@ -84,3 +84,6 @@ Coverage gaps are conservatively constrained to consecutive successful polls, br
 
 ## Deviations
 None.
+
+## T07b addendum: in-process demo replay (28 Nov)
+Opt-in flags on `python -m seclayer.live_runner`: `--demo-replay XX-SYN01` (only this synthetic registration), `--demo-replay-delay-s` (default 60), `--demo-replay-every-s` (optional repeat; default once per process start). After the delay the worker thread reuses `synthetic_replay_states` / `synthetic_watchlist` / `run_detection` from the T08 detector with `bypass_guard=True` and the current clock time (fresh times, so repeats are not suppressed), writes through `_DispatchStore`, and calls `dispatcher.dispatch(adapter.new)`, so subscribed webhooks fire from the layer process. Labels are unchanged (`SYNTHETIC: ` summary, `synthetic-` run_id, source `synthetic-replay`); a WARNING is logged at startup and at emission. No flag, no behaviour change; no contract change.

@@ -20,7 +20,13 @@ from seclayer.api.app import Extension, create_app
 from seclayer.config import Settings, get_settings
 from seclayer.detectors.airport_disruption import run_window
 from seclayer.detectors.tracks import DataInterval
-from seclayer.detectors.watchlist_flight import run_detection
+from seclayer.detectors.watchlist_flight import (
+    SYNTHETIC_REGISTRATION,
+    SYNTHETIC_RUN_PREFIX,
+    run_detection,
+    synthetic_replay_states,
+    synthetic_watchlist,
+)
 from seclayer.ingest.live import build_points
 from seclayer.ingest.poller import Clock, LivePoller, SystemClock
 from seclayer.ingest.providers import ReadsbProvider, build_providers
@@ -37,6 +43,9 @@ class LiveRunnerConfig:
     radius_nm: float = 40.0
     lookback: timedelta = timedelta(hours=6)
     interval_s: float | None = None
+    demo_replay: str | None = None  # registration of the synthetic aircraft (XX-SYN01); None = off
+    demo_replay_delay_s: float = 60.0
+    demo_replay_every_s: float | None = None  # None = fire once per process start
 
 
 class _DispatchStore:
@@ -65,6 +74,15 @@ class LiveRunner:
             raise ValueError("interval_s must be > 0")
         if config.lookback <= timedelta(0):
             raise ValueError("lookback must be positive")
+        if config.demo_replay is not None:
+            if config.demo_replay.upper() != SYNTHETIC_REGISTRATION:
+                raise ValueError(f"demo_replay supports only {SYNTHETIC_REGISTRATION}")
+            if config.demo_replay_delay_s < 0 or (config.demo_replay_every_s is not None and config.demo_replay_every_s <= 0):
+                raise ValueError("demo replay delay must be >= 0 and repeat interval > 0")
+            log.warning("DEMO REPLAY ENABLED: synthetic watchlist_flight event for %s (SYNTHETIC, not a real detection) "
+                        "after %.0f s%s", SYNTHETIC_REGISTRATION, config.demo_replay_delay_s,
+                        f", repeating every {config.demo_replay_every_s:.0f} s" if config.demo_replay_every_s else ", once")
+        self._demo_due: float | None = None
         self.settings, self.ingest_settings = settings, ingest_settings
         self.config = config
         self.interval_s = interval
@@ -109,12 +127,18 @@ class LiveRunner:
         assert self._poller is not None and self._app is not None
         poller = self._poller
         try:
+            if self.config.demo_replay is not None:
+                self._demo_due = poller.clock.monotonic() + self.config.demo_replay_delay_s
             while not self._stop.is_set():
                 cycle_started = poller.clock.monotonic()
                 self._cycle()
+                self._maybe_demo_replay()
                 if self._stop.is_set():
                     break
-                poller.clock.sleep(max(0.0, self.interval_s - (poller.clock.monotonic() - cycle_started)))
+                wait = max(0.0, self.interval_s - (poller.clock.monotonic() - cycle_started))
+                if self._demo_due is not None:  # wake in time for the demo event
+                    wait = min(wait, max(0.0, self._demo_due - poller.clock.monotonic()))
+                poller.clock.sleep(wait)
             # Stop requested: flush buffered rows only; skip the final detection so shutdown stays fast.
             poller.flush()
         except Exception:
@@ -145,6 +169,26 @@ class LiveRunner:
             log.error("live detector cycle skipped: state flush failed or %d rows remain", poller.pending_rows)
             return
         self._detect(poller.clock.now(), intervals)
+
+    def _maybe_demo_replay(self) -> None:
+        """Opt-in: emit the labelled synthetic watchlist event through the normal store + dispatch path."""
+        if self._demo_due is None or self._poller is None or self._poller.clock.monotonic() < self._demo_due:
+            return
+        every = self.config.demo_replay_every_s
+        self._demo_due = self._poller.clock.monotonic() + every if every else None
+        assert self._app is not None
+        now = self._poller.clock.now()
+        adapter = _DispatchStore(self._app.state.event_store)
+        try:
+            # Fresh `now` each time gives fresh times; guard bypassed so repeats are not swallowed as continuations.
+            report = run_detection(
+                synthetic_replay_states(now), synthetic_watchlist(now), adapter,
+                run_id=f"{SYNTHETIC_RUN_PREFIX}{now:%Y%m%dT%H%M%S}", evidence=self._app.state.evidence_store,
+                detected_at=now, bypass_guard=True)
+            self._app.state.dispatcher.dispatch(adapter.new)
+            log.warning("demo replay: SYNTHETIC event(s) emitted=%d dispatched=%d", report.inserted, len(adapter.new))
+        except Exception:
+            log.exception("demo replay failed")
 
     def _detect(self, now: datetime, intervals: dict[str, list[DataInterval]] | None = None) -> None:
         assert self._app is not None
@@ -198,6 +242,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--airfield", action="append", default=[])
     parser.add_argument("--radius-nm", type=float, default=40.0)
     parser.add_argument("--interval-s", type=float)
+    parser.add_argument("--demo-replay", metavar="REG", help="demo only: emit the SYNTHETIC XX-SYN01 watchlist event in-process")
+    parser.add_argument("--demo-replay-delay-s", type=float, default=60.0)
+    parser.add_argument("--demo-replay-every-s", type=float)
     args = parser.parse_args(argv)
     settings = get_settings()
     update = {}
@@ -205,7 +252,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.port: update["port"] = args.port
     if update: settings = settings.model_copy(update=update)
     ingest = IngestSettings()
-    config = LiveRunnerConfig(tuple(args.airfield) if args.airfield else tuple(MONITORED), args.radius_nm, interval_s=args.interval_s)
+    config = LiveRunnerConfig(tuple(args.airfield) if args.airfield else tuple(MONITORED), args.radius_nm, interval_s=args.interval_s,
+                               demo_replay=args.demo_replay, demo_replay_delay_s=args.demo_replay_delay_s,
+                               demo_replay_every_s=args.demo_replay_every_s)
     runner = LiveRunner(settings, ingest, config)
     extensions: list[Extension] = []
     try:

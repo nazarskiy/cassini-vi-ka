@@ -139,3 +139,57 @@ def test_close_skips_final_detection(tmp_path, monkeypatch):
     runner.close()
     assert time.monotonic() - t0 < 2
     assert len(calls) == n and runner._thread is None
+
+
+def _demo_runner(tmp_path, **cfg):
+    class Disp:
+        def __init__(self): self.calls = []
+        def dispatch(self, events): self.calls.append(list(events))
+    runner = LiveRunner(Settings(data_dir=tmp_path), IngestSettings(),
+                        LiveRunnerConfig(("EKCH",), **cfg), providers=[_stub_provider()], clock=_FakeClock())
+    disp = Disp()
+    state = type("S", (), {"event_store": EventStore(tmp_path / "events"), "dispatcher": disp, "evidence_store": None})()
+    runner._app = type("A", (), {"state": state})()
+    runner._poller = LivePoller(__import__("seclayer.ingest.live", fromlist=["x"]).build_points(("EKCH",), (), 40),
+                                runner.providers, runner.ingest_settings, tmp_path, clock=runner.clock)
+    return runner, disp
+
+
+def test_demo_replay_off_by_default(tmp_path):
+    runner, disp = _demo_runner(tmp_path)
+    runner._maybe_demo_replay()
+    assert runner._demo_due is None and disp.calls == []
+    runner._poller.client.close()
+
+
+def test_demo_replay_dispatches_once_through_store(tmp_path, caplog):
+    import logging
+    with caplog.at_level(logging.WARNING):
+        runner, disp = _demo_runner(tmp_path, demo_replay="XX-SYN01", demo_replay_delay_s=60)
+    assert "DEMO REPLAY ENABLED" in caplog.text
+    runner._demo_due = 60.0
+    runner._maybe_demo_replay()  # clock at 0: not yet due
+    assert disp.calls == []
+    runner.clock._t = 61.0
+    runner._maybe_demo_replay()
+    runner._maybe_demo_replay()  # one-shot: no second fire
+    assert len(disp.calls) == 1 and len(disp.calls[0]) == 1
+    ev = disp.calls[0][0]
+    assert ev.summary.startswith("SYNTHETIC: ") and ev.provenance.run_id.startswith("synthetic-")
+    assert ev.subject.registration == "XX-SYN01"
+    assert runner._app.state.event_store.query(__import__("seclayer.filters", fromlist=["x"]).EventFilter()).items
+    runner._poller.client.close()
+
+
+def test_demo_replay_repeats_and_rejects_other_registration(tmp_path):
+    runner, disp = _demo_runner(tmp_path, demo_replay="XX-SYN01", demo_replay_delay_s=0, demo_replay_every_s=10)
+    runner._demo_due = 0.0
+    runner._maybe_demo_replay()
+    runner.clock._t = 11.0
+    runner.clock.now = lambda: datetime(2026, 11, 28, 12, 5, tzinfo=UTC)
+    runner._maybe_demo_replay()
+    assert len(disp.calls) == 2 and disp.calls[0][0].id != disp.calls[1][0].id
+    runner._poller.client.close()
+    with pytest.raises(ValueError, match="XX-SYN01"):
+        LiveRunner(Settings(data_dir=tmp_path), IngestSettings(), LiveRunnerConfig(("EKCH",), demo_replay="N123"),
+                   providers=[_stub_provider()])
