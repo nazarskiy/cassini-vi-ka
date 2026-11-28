@@ -1,5 +1,5 @@
 # T13 Alerts app backend
-Status: draft
+Status: done
 Brief: A separate service (`src/alertsapp/`) that consumes ONLY the layer's public REST API and signed webhooks: users define alert rules, the app receives and verifies webhooks, matches events against rules, stores alerts and exposes a small JSON API (plus SSE) for the T14 UI. It proves the layer is a platform.
 
 ## Goal
@@ -158,7 +158,9 @@ def atomic_write_json(path: Path, obj: object, *, mode: int = 0o644) -> None:
 
 MAX_RULES: int = 200
 MAX_ALERTS: int = 2000             # oldest are dropped first (honest limit: whole-file rewrite on each change)
-MAX_SEEN_EVENT_IDS: int = 5000
+# Processed event IDs are durable and include events matching no rule. This is
+# intentionally unbounded for the demo: evicting an ID could let a delayed
+# duplicate match a rule created later.
 
 class RuleStore:
     def __init__(self, path: Path) -> None            # path.parent created; loads if the file exists; corrupt -> StoreError
@@ -182,7 +184,7 @@ class AlertStore:
              limit: int = 50, cursor: str | None = None) -> tuple[list[Alert], str | None]
         """Newest first (id descending). cursor = the id of the last item of the previous page; returns items with id < cursor.
         next_cursor = last item's id if more items remain, else None."""
-    def newer_than(self, alert_id: str | None, limit: int = 100) -> list[Alert]       # ascending, for SSE replay
+    def newer_than(self, alert_id: str | None, limit: int = 100) -> list[Alert]       # ascending; for replay include full timestamp bucket of alert_id
     def ack(self, alert_id: str, *, now: datetime | None = None) -> Alert | None      # idempotent: acked_at set only the first time
     def count_new(self) -> int
 
@@ -190,16 +192,16 @@ class StateStore:                                     # <data_dir>/state.json
     def __init__(self, path: Path) -> None
     backfill_watermark: str | None                    # newest event id seen BY BACKFILL; None = never initialised
     def seen(self, event_id: str) -> bool
-    def mark_seen(self, event_id: str) -> None        # FIFO-bounded to MAX_SEEN_EVENT_IDS; persists
+    def mark_seen(self, event_id: str) -> None        # durable, idempotent; persists before returning
     def set_watermark(self, event_id: str) -> None    # persists
 
 class SubscriptionFile:                               # <data_dir>/layer_subscription.json, mode 0600
-    id: str; url: str; secret: str; created_at: datetime
+    id: str; url: str; layer_base_url: str | None; secret: str; created_at: datetime # None only for legacy v1 file; never reusable/deletable by ID alone
     @classmethod
-    def load(cls, path: Path) -> "SubscriptionFile | None"       # None if missing; corrupt -> StoreError
+    def load(cls, path: Path) -> "SubscriptionFile | None"       # None if missing; v1 loads with layer_base_url=None; corrupt/other version -> StoreError
     def save(self) -> None
 ```
-Files in `ALERTS_DATA_DIR`: `rules.json` (`{"version":1,"rules":[...]}`), `alerts.json` (`{"version":1,"alerts":[...]}`), `state.json` (`{"version":1,"backfill_watermark":...,"seen_event_ids":[...]}`), `layer_subscription.json` (`{"version":1,"id","url","secret","created_at"}`). All writes go through `atomic_write_json`; the in-memory state changes only after the replace succeeded. One `threading.Lock` per store.
+Files in `ALERTS_DATA_DIR`: `rules.json` (`{"version":1,"rules":[...]}`), `alerts.json` (`{"version":1,"alerts":[...]}`), `state.json` (`{"version":1,"backfill_watermark":...,"processed_event_ids":[...]}`), `layer_subscription.json` (`{"version":2,"id","url","layer_base_url","secret","created_at"}`). All writes go through `atomic_write_json`; the in-memory state changes only after the replace succeeded. One `threading.Lock` per store. The processed ID set is durable and deliberately unbounded for this single-process demo; disk growth is proportional to events handled. `layer_base_url` is normalized by lower-casing scheme/host and removing trailing slashes (preserving port and path); query, fragment, and userinfo are invalid. A legacy v1 subscription file loads with `layer_base_url=None`; it is never reused or deleted by ID alone, so bootstrap creates and persists a v2 subscription on the current layer.
 
 ### Signature (`signature.py`)
 ```python
@@ -302,9 +304,13 @@ class AlertBroker:                                        # in-process pub/sub f
 KEEPALIVE_S: float = 15.0
 async def sse_frames(broker: AlertBroker, alerts: AlertStore, *, last_event_id: str | None,
                      keepalive_s: float = KEEPALIVE_S, is_disconnected: Callable[[], Awaitable[bool]] | None = None) -> AsyncIterator[str]:
-    """Yields: first 'retry: 3000\n\n'; then replay of alerts.newer_than(last_event_id, 100) as frames; then live frames from the broker;
-    a ': keep-alive\n\n' comment every keepalive_s of silence. Unsubscribes in finally. Subscribes BEFORE the replay so nothing is lost
-    (a replayed alert that is also queued is yielded once: track the highest yielded id and skip ids <= it)."""
+    """Yields first 'retry: 3000\n\n', then replay, then live broker frames and keepalives. Subscribe before replay.
+    For Last-Event-ID, replay the full ULID millisecond bucket containing that ID (timestamp prefix equal), plus
+    newer timestamp buckets; this recovers a lower-suffix alert inserted after disconnect but before reconnect.
+    ULID timestamp prefixes and full IDs use fixed-width Crockford order. Track exact IDs emitted by this replay
+    and skip only those if also queued live; never infer delivery from <= the greatest ID. Replay is capped at 100
+    alerts; on overflow the client reconciles against GET /api/alerts. T14 keeps exact alert IDs across reconnects
+    and deduplicates replayed frames; the REST feed is the reconciliation source. Unsubscribe in finally."""
 
 def format_alert_line(alert: Alert) -> str:               # one line for Slack, see Behaviour 9
 
@@ -327,7 +333,7 @@ Routes (all JSON; errors use the layer's shape `{"detail": {"code", "message"}}`
 
 | Method | Path | Body / query | Success |
 |---|---|---|---|
-| GET | `/api/rules` | | `200 list[Rule]` |
+| GET | `/api/rules` | | `200 list[Rule]` (Rule fields only; never secrets or credentials) |
 | POST | `/api/rules` | `RuleCreate` | `201 Rule` |
 | GET | `/api/rules/{rule_id}` | | `200 Rule` |
 | PUT | `/api/rules/{rule_id}` | `RuleCreate` (full replace) | `200 Rule` |
@@ -370,30 +376,30 @@ Target validation (a `model_validator` on `Target`; failures are native 422):
 4. For each matched rule: `alert = alerts.add(rule, event.id, raw_dict, now=...)` (`raw_dict` = `dict(raw)` as received); skip when it returns `None`.
 5. `state.mark_seen(event.id)` AFTER the alerts are persisted. A crash between the two writes re-processes the event on the next delivery, and `AlertStore.add`'s `(rule_id, event_id)` check prevents double alerts.
 6. For each new alert: `broker.publish(alert)` (if a broker is set); if `"slack" in rule.channels` and a notifier is set: `slack.schedule(alert)`. Neither can raise into the caller (wrap each in `try/except Exception`, log).
-7. Return `HandleResult("processed", event.id, tuple(new_alerts))`. An event that matched nothing is still marked seen.
-8. Rules created AFTER an event was seen do not retro-alert (documented behaviour; no replay-on-create).
+7. Persist the processed event ID durably, including when it matched no rules, then return `HandleResult("processed", event.id, tuple(new_alerts))`. Store failures propagate; do not mark seen if alert persistence failed. Persisting the event ID after partial per-rule alert writes is safe because each alert write is independently durable and idempotent; if recording the ID fails, retry fills any missing alerts.
+8. Rules created after an event ID has been durably processed do not retro-alert, including after restart (documented behaviour; no replay-on-create).
 
 ### 3. Layer bootstrap: `ensure_subscription()`
 Goal: exactly ONE layer subscription owned by this app, whose secret only this app knows.
-1. `stored = SubscriptionFile.load(...)`; `callback = settings.callback_url`.
-2. `subs = await client.list_subscriptions()`.
-3. If `stored` exists and some `s in subs` has `s["id"] == stored.id and s["url"] == callback` and `stored.url == callback`: reuse; done (no POST).
-4. Otherwise clean up what is ours: `delete_subscription` (best effort, ignore `LayerNotFound`) for `stored.id` if stored, and for every `s in subs` with `s["url"] == callback` (an orphan from a wiped data dir would deliver with a secret we no longer know and fail with 401 and retries). Never touch subscriptions whose URL differs.
-5. `secret = secrets.token_urlsafe(32)` (43 chars, within the layer's 16..256). `resp = await client.create_subscription(callback, SUBSCRIPTION_FILTER, secret)`; save `SubscriptionFile(id=resp["id"], url=callback, secret=secret, created_at=...)` with mode 0600. If the save fails: delete the just-created subscription (best effort) and raise `StoreError`.
+1. `stored = SubscriptionFile.load(...)`; `callback = settings.callback_url`; `layer_base = normalize_layer_base(settings.layer_url)`.
+2. `subs = await client.list_subscriptions()` on the currently configured layer base.
+3. Reuse only if `stored` exists, `stored.layer_base_url == layer_base`, `stored.url == callback`, AND the current list contains an entry with both `id == stored.id` and `url == stored.url`. Then keep the saved ID and secret byte-for-byte unchanged; do not POST. Restart and unchanged normalized layer/callback URLs preserve the subscription and secret.
+4. If reuse fails, a stored subscription may be deleted only when `stored.layer_base_url == layer_base` AND the current list confirms both its exact ID and its exact persisted `stored.url`; never call DELETE based on the ID alone, and never delete when the listed URL differs from `stored.url`. This lets a callback URL change clean up the app's confirmed old callback while protecting another subscription if an ID was reused or its URL changed. If the layer base changed, do not reuse or delete the old identity: it belongs to the previous layer, which is not queried here. Orphan cleanup is allowed only for listed entries whose URL exactly equals this app's current callback URL; entries with any other URL are untouched. A list entry's URL is the ownership boundary.
+5. `secret = secrets.token_urlsafe(32)` (43 chars, within the layer's 16..256). `resp = await client.create_subscription(callback, SUBSCRIPTION_FILTER, secret)`; save `SubscriptionFile(id=resp["id"], url=callback, layer_base_url=layer_base, secret=secret, created_at=...)` with mode 0600. If saving fails, re-list and delete the new subscription only if that list confirms both returned ID and exact callback URL; then raise `StoreError`.
 6. The cached `secret`/`subscription_id` are updated only after step 5 completed. Webhooks that arrive in between are answered 503 (the layer retries them).
 7. `SUBSCRIPTION_FILTER` is exactly `{"type": ["airport_disruption", "watchlist_flight"], "min_score": 0}`: broad on purpose, all rule logic lives in the app. (Honest limit: a future event type is not delivered until this constant is extended; backfill uses no `type` filter, so it still sees every type.)
 8. A layer subscription cap (409) or 401 surfaces as `LayerRejected`, recorded in `last_error`, and retried with backoff.
 
 ### 4. Backfill: `backfill()`
-The watermark is advanced ONLY by backfill, never by webhooks (webhooks can arrive out of order; letting them move the watermark could hide an older event whose delivery failed). Events already handled via webhook are skipped by the dedupe in `handle_event`.
+The watermark is advanced ONLY by backfill, never by webhooks (webhooks can arrive out of order; letting them move the watermark could hide an older event whose delivery failed). Processed event IDs, including unmatched events, are committed durably by `handle_event`; exact duplicate IDs remain duplicates across restart and cannot match a rule created later. For a newly handled event, persist alerts first, then persist its processed ID; if any write fails, return an error and do not mark it processed, so retry may safely finish any missing alerts (`AlertStore.add` is idempotent per rule/event). Backfill advances its watermark only after the entire selected batch has been processed and persisted. On partial failure it leaves the watermark unchanged and retries the range; already committed events are skipped by exact ID. Events arriving during a cursor walk at the newest end can be missed by that walk, but the next run starts from the saved newest observed ID and collects them. Events sharing a timestamp are ordered by the full ULID, not timestamp alone; compare IDs lexically and use the layer's exclusive cursor unchanged across pages.
 1. `wm = state.backfill_watermark`.
 2. **First run (`wm is None`):**
-   - `first_run_backfill_hours == 0`: `page = await client.list_events(limit=1)`; set watermark to `page.items[0]["id"]` (or `"evt_00000000000000000000000000"` if the layer has no events); return `BackfillResult(0, 0, 0, False)`. No alerts for history: starting the app must not flood the feed with the 2025 backtest.
+   - `first_run_backfill_hours == 0`: page newest-first through the complete head ULID timestamp bucket, persist each exact ID as ignored/processed, and set watermark to the newest ID (or `"evt_00000000000000000000000000"` if empty). Return `BackfillResult(0, 0, 0, False)`. No alerts for history: starting the app must not flood the feed with the 2025 backtest.
    - `> 0`: behave as below with `since = now - hours` and `wm` treated as the all-zero id.
-3. Loop: `cursor = None`; `page = await client.list_events(limit=100, cursor=cursor, since=since_or_None)`; walk `page.items` (newest first): remember the first id as `newest`; stop (and discard the rest) at the first `id <= wm` (plain string comparison: fixed-width upper-case Crockford ULIDs sort chronologically); otherwise collect. Continue with `page.next_cursor` until `stop`, no cursor, or `len(collected) >= max_events`.
+3. Loop newest-first using the T11 REST contract: `cursor=None`, then pass each returned `next_cursor` unchanged; each page is ordered by full ULID descending and cursor pagination is exclusive. A ULID's first 10 Crockford characters encode its millisecond timestamp; compare the full IDs for ordering within that bucket. Remember the first ID as `newest`; collect unseen events newer than the watermark and continue through the entire watermark timestamp bucket, even for IDs lexically `<= wm`, then stop only at an older timestamp. This overlap is required because an event inserted during a walk can have a lower random suffix in the same millisecond as the observed watermark. Durable exact-ID dedupe suppresses the repeated bucket on later runs. An insertion after the cursor has passed the head is picked up next cycle. Arbitrarily backdated IDs older than the watermark bucket are outside the polling guarantee.
 4. If the cap stopped the loop with more pending: `truncated=True`, log WARNING with the count of unfetched pages; the older events in the gap are skipped (honest limit).
 5. Process `reversed(collected)` (oldest first) with `engine.handle_event(item, source="backfill")`.
-6. `state.set_watermark(newest)` if `newest is not None and newest > wm`. Record `last_backfill_at`, `connected = True`, `last_error = None`.
+6. Only after every collected event has completed, `state.set_watermark(newest)` if `newest` is newer than the old watermark timestamp (or the old watermark is absent). Record `last_backfill_at`, `connected = True`, `last_error = None`. A crash between event commits and watermark commit is safe: next run repeats the range and the durable processed IDs suppress duplicates. When first-run history is intentionally skipped (`first_run_backfill_hours == 0`), walk the current head timestamp bucket and persist those event IDs as ignored/processed before saving its newest ID as the watermark; this prevents late deliveries for that already-present bucket from firing against later rules.
 7. `LayerUnavailable`/`LayerRejected` anywhere: set `connected = False`, `last_error = "<ExceptionName>: <short message>"`, and re-raise (the loop catches it; `POST /api/sync` maps it to 502). The watermark is not advanced on failure, so the next run repeats the same range.
 
 `run_forever()`: `attempt = 0`; loop `await ensure_subscription()` until it succeeds, sleeping `RETRY_DELAYS_S[min(attempt, 5)]` between failures (`LayerError`, `StoreError`, `httpx` errors caught, logged at WARNING once per failure; `last_error` updated); then forever: `try: await backfill()` / `except (LayerError, ...): log` / `await sleep(backfill_interval_s)`. Any other exception is logged with traceback and the loop continues (a bug must not silently kill alerting). `asyncio.CancelledError` propagates. Every `LAYER_RECHECK = 10` cycles it also calls `ensure_subscription()` again (cheap) so a layer-side deletion or a layer data wipe self-heals.
@@ -434,7 +440,7 @@ The watermark is advanced ONLY by backfill, never by webhooks (webhooks can arri
   data: {"id":"alr_...", ... full Alert JSON, one line ...}
 
   ```
-  `Last-Event-ID` (sent by the browser on reconnect) triggers replay of up to 100 newer alerts. Disconnect detection: `request.is_disconnected` is polled each keep-alive tick; the generator's `finally` unsubscribes.
+  `Last-Event-ID` (sent by the browser on reconnect) triggers replay including the full millisecond timestamp bucket of that ID and up to 100 alerts total. This recovers a lower-suffix alert created while the client was disconnected. T14 retains seen alert IDs and deduplicates replayed frames by exact ID; on replay overflow it reconciles via `GET /api/alerts` (REST alert feed remains authoritative). Disconnect detection: `request.is_disconnected` is polled each keep-alive tick; the generator's `finally` unsubscribes.
 
 ### 10. App wiring and lifecycle
 1. `create_app`: build settings; `data_dir.mkdir(parents=True, exist_ok=True)`; stores (`StoreError` on a corrupt file propagates: fail fast, never silently drop rules); `seed_demo_rules(rules)` if `settings.seed_demo_rules`; broker; Slack notifier if configured; `LayerClient` (injected or built from settings); `AlertEngine`; `LayerSync`.
@@ -497,9 +503,9 @@ POST {ALERTS_LAYER_URL}/v1/subscriptions                  X-API-Key: <...>
    "filter": {"type": ["airport_disruption", "watchlist_flight"], "min_score": 0},
    "secret": "<secrets.token_urlsafe(32)>"}
   -> 201 {"id": "sub_01M8J1XQ2T7V9B3D5F1G4H8J0K", "created_at": "2026-11-28T14:00:03Z"}
-<ALERTS_DATA_DIR>/layer_subscription.json (0600): {"version":1,"id":"sub_01M8J1…","url":"http://127.0.0.1:8100/hooks/layer","secret":"…","created_at":"…"}
+<ALERTS_DATA_DIR>/layer_subscription.json (0600): {"version":2,"id":"sub_01M8J1…","url":"http://127.0.0.1:8100/hooks/layer","layer_base_url":"http://127.0.0.1:8000","secret":"…","created_at":"…"}
 ```
-Backfill: `GET /v1/events?limit=100` -> page 1 (`next_cursor: "evt_01M8…"`) -> `GET /v1/events?limit=100&cursor=evt_01M8…` -> an item with `id <= watermark` ends the walk.
+Backfill: `GET /v1/events?limit=100` -> page 1 (`next_cursor: "evt_01M8…"`) -> `GET /v1/events?limit=100&cursor=evt_01M8…` -> after processing the entire watermark timestamp bucket, an older timestamp ends the walk.
 
 **4. SSE**
 ```
@@ -541,10 +547,10 @@ data: {"id":"alr_01M8J3A1B2C3D4E5F6G7H8J9KM","rule_id":"rul_…","rule_name":"Sy
 - **Webhook and backfill race on the same event:** the second sees `state.seen` and returns `duplicate`; no double alert (plus the `(rule_id, event_id)` check).
 - **Webhook out of order:** fine, nothing depends on arrival order; `Alert.id` ordering is arrival order, `event.time` is available to the UI.
 - **Rule edited/disabled after alerts exist:** alerts are snapshots and never change (except `status`).
-- **Layer wipes its data / new layer instance:** the stored subscription is not in the layer's list -> step 4 of the bootstrap recreates it (only at start and every 10th cycle). The watermark may then be newer than every layer id: the next backfill walks the first page, finds `id <= wm` immediately and sees nothing. Recovery is deleting `state.json` (documented; out of scope to automate).
+- **Layer wipes its data / new layer instance:** the stored subscription is not in the layer's list -> step 4 of the bootstrap recreates it (only at start and every 10th cycle). The watermark may then be newer than every layer ID: the next backfill finds no event in or after its timestamp bucket and sees nothing. Recovery is deleting `state.json` (documented; out of scope to automate).
 - **Corrupt data file at startup:** `StoreError`, process exits non-zero with a clear message (no silent loss of rules).
 - **Clock:** all timestamps are server UTC; `ALERTS_PUBLIC_URL` must be reachable from the layer (not from the browser).
-- **Honest limits (for the pitch):** `/api` unauthenticated (localhost only); alerts kept in one JSON file capped at 2000 (oldest dropped); webhook dedupe memory is the last 5000 event ids; no replay protection beyond `event.id`; no retroactive alerts for new rules; single process, single worker; Slack is best-effort with one retry; the backfill gap above 1000 events is skipped.
+- **Honest limits (for the pitch):** `/api` unauthenticated (localhost only); alerts kept in one JSON file capped at 2000 (oldest dropped); processed event IDs persist without a bound in `state.json` (disk use grows with events handled); no replay protection beyond exact `event.id`; no retroactive alerts for new rules after an ID is durably processed; single process, single worker; Slack is best-effort with one retry; a backfill gap above 1000 events is skipped; events backdated behind the watermark timestamp bucket may be missed.
 
 ## Tests
 `uv run pytest tests/alerts`. About 22 small, fast tests. The layer is faked with `respx` (never imported). Shared in `tests/alerts/conftest.py` (an autouse fixture first `monkeypatch.delenv`s every `ALERTS_*`, `SECLAYER_*` variable and `chdir`s to `tmp_path`):
@@ -567,7 +573,7 @@ data: {"id":"alr_01M8J3A1B2C3D4E5F6G7H8J9KM","rule_id":"rul_…","rule_name":"Sy
 - `test_verify_signature_vectors_and_malformed_headers`: `verify_signature("0123456789abcdef", b'{"a":1}', "sha256=1c76fbb930d3aa8b1633728fae212c68ca68a6752bb319b98be6fe17e86cf5b8")` is `True` (the T11 vector); the full 1150-byte body of T11 Data example 6 with secret `s3cr3t-demo-secret-0123456789` and `sha256=304d1206aa6b7ff45d3558b716140eae702f9aaa7da71ccc5a1d36fa3923b15d` is `True` (copy the exact bytes into the test); one flipped body byte, an uppercase-hex header, a header without `sha256=`, `None`, `""`, and a non-ASCII header (`"sha256=é"`) all give `False` without raising; the function source contains `compare_digest` (assert via `inspect.getsource`).
 
 `test_alerts_storage.py` (2)
-- `test_stores_roundtrip_and_corrupt_file_fails_fast`: rules/alerts/state persist and reload through new store instances (ordering, `acked_at`, watermark, seen ids; `list(status, rule_id, limit, cursor)` newest first and cursor paging over 5 alerts with `limit=2` yields 2+2+1 and a final `next_cursor is None`; `ack` twice keeps the first `acked_at`); `MAX_ALERTS` and `MAX_SEEN_EVENT_IDS` are monkeypatched to 3 and the oldest are dropped; a file containing `{` or `{"version": 99}` raises `StoreError`.
+- `test_stores_roundtrip_and_corrupt_file_fails_fast`: rules/alerts/state persist and reload through new store instances (ordering, `acked_at`, watermark, processed IDs including IDs beyond the former 5000-entry bound; `list(status, rule_id, limit, cursor)` newest first and cursor paging over 5 alerts with `limit=2` yields 2+2+1 and a final `next_cursor is None`; `ack` twice keeps the first `acked_at`); `MAX_ALERTS` is monkeypatched to 3 and oldest alerts are dropped; a file containing `{` or `{"version": 99}` raises `StoreError`.
 - `test_atomic_write_failure_leaves_file_and_memory_unchanged`: monkeypatch `os.replace` to raise `OSError`; `RuleStore.create` raises `StoreError`, the on-disk file is byte-identical, `store.list()` is unchanged, no `.tmp` is left behind; `layer_subscription.json` is written with mode `0o600`.
 
 `test_alerts_engine.py` (2)
@@ -583,18 +589,18 @@ data: {"id":"alr_01M8J3A1B2C3D4E5F6G7H8J9KM","rule_id":"rul_…","rule_name":"Sy
 
 `test_alerts_layersync.py` (4, `LayerSync` built directly, `respx` router `assert_all_called` where relevant, `sleep` is a recorder)
 - `test_bootstrap_creates_subscription_and_persists_secret`: empty `GET /v1/subscriptions`; the `POST` body is `{"url": "http://127.0.0.1:8100/hooks/layer", "filter": {"type": ["airport_disruption","watchlist_flight"], "min_score": 0}, "secret": <43 chars>}` and the request carried `X-API-Key: layer-key-0123456789`; after the call `layer_sync.secret` equals the posted secret and `layer_subscription.json` exists with mode `0600`; a second `LayerSync` on the same dir exposes the secret before any network call.
-- `test_bootstrap_reuses_matching_and_replaces_stale_subscriptions`: (a) layer lists our stored id with our callback URL -> no POST, no DELETE; (b) `ALERTS_PUBLIC_URL` changed -> DELETE of the old id, POST of a new one with a NEW secret, other subscriptions (different URL) untouched; (c) no stored file but the layer lists an orphan with our callback URL -> orphan deleted, new one created.
-- `test_backfill_walks_pages_until_watermark_oldest_first`: watermark `W`; the layer serves 2 pages (newest first; page 2 contains an id `<= W`): only newer events are processed, in ascending order, the cursor of page 2 request equals `next_cursor` of page 1, the watermark moves to the newest id; an event already handled by webhook is skipped as a duplicate; a layer that returns 250 newer events with `max_events=100` gives `truncated=True`.
-- `test_first_run_initialises_watermark_without_alerts_and_survives_layer_errors`: no state + layer holding events -> watermark = newest id, 0 alerts; with `first_run_backfill_hours=2` the request carries `since=<now-2h>Z` and alerts are created; a 503 from the layer makes `backfill()` raise `LayerUnavailable`, leaves the watermark untouched, sets `last_error`, and `run_forever` (driven for 3 iterations with a recording `sleep` that raises `CancelledError` after N calls) retries the bootstrap with delays `1.0, 2.0, 4.0`.
+- `test_bootstrap_reuses_matching_and_replaces_stale_subscriptions`: (a) exact normalized layer base, stored callback, and listed id+URL match -> no POST/DELETE and saved secret remains byte-for-byte unchanged; (b) `ALERTS_PUBLIC_URL` changed -> delete old only when current list confirms stored ID+old URL, then POST new; (c) `ALERTS_LAYER_URL` changed -> never reuse or delete old-layer identity, create on new layer and persist new base; (d) same stored ID listed with a different URL -> do not DELETE it, create new subscription; (e) missing stored ID is not deleted; (f) orphan cleanup touches only entries whose URL exactly equals current callback; (g) v1 record without saved layer base cannot be reused/deleted by ID alone.
+- `test_backfill_walks_pages_until_watermark_oldest_first`: watermark `W`; layer serves newest-first pages with same-timestamp IDs both above and below `W`; requests pass `next_cursor` through unchanged and walk the entire watermark timestamp bucket, process unseen events oldest-first, skip exact previously processed IDs, and advance only after complete success; injected same-millisecond lower-suffix event is recovered on the next cycle; a failed write leaves watermark unchanged; 250 newer events with `max_events=100` gives `truncated=True`.
+- `test_first_run_initialises_watermark_without_alerts_and_survives_layer_errors`: no state + existing events -> newest head timestamp bucket is durably ignored, watermark = newest id, 0 alerts; with `first_run_backfill_hours=2` the request carries `since=<now-2h>Z` and alerts are created; a 503 from the layer makes `backfill()` raise `LayerUnavailable`, leaves the watermark untouched, sets `last_error`, and `run_forever` (driven for 3 iterations with a recording `sleep` that raises `CancelledError` after N calls) retries the bootstrap with delays `1.0, 2.0, 4.0`.
 
 `test_alerts_api.py` (4)
-- `test_rules_crud_and_validation`: create (201, normalised target, id prefix `rul_`), list, get, PUT full replace (id/`created_at` kept, `updated_at` changed), DELETE 204 then GET 404 `rule_not_found`; bad body -> 422 native shape; 201st rule -> 409 `rule_limit_reached` (`MAX_RULES` monkeypatched to 2).
+- `test_rules_crud_and_validation`: create (201, normalised target, id prefix `rul_`), list, get, PUT full replace (id/`created_at` kept, `updated_at` changed), DELETE 204 then GET 404 `rule_not_found`; assert every rules response contains only declared Rule fields and no layer API key, webhook secret, Slack URL, or secret value; bad body -> 422 native shape; 201st rule -> 409 `rule_limit_reached` (`MAX_RULES` monkeypatched to 2).
 - `test_alerts_list_filter_ack_and_new_total`: three alerts via the engine (two rules); `?status=new`, `?rule_id=`, `limit=2` + `cursor` paging, `new_total`; `POST .../ack` -> `status ack`, repeated ack identical; `?status=bogus` -> 422; `?cursor=nope` -> 400 `invalid_cursor`; unknown alert -> 404 `alert_not_found`; deleting a rule keeps its alerts readable via `rule_name`.
 - `test_evidence_proxy`: respx serves `GET {LAYER}/v1/events/{event_id}/evidence/ev1` with bytes whose sha256 equals the snapshot's; the app returns 200 with the same bytes, `Content-Type`, `X-Sha256`, `X-Content-Type-Options: nosniff`, and the upstream request carried `X-API-Key` while the app response contains no `X-API-Key` and no key text anywhere in headers/body; `ev9` (not in the snapshot) -> 404 and NO upstream call; sha mismatch -> 502 `evidence_integrity_error` without the bytes; layer 404 with code `evidence_file_missing` -> 404 same code; layer 503 and a connection error -> 502 `layer_unavailable`; layer 401 -> 502 `layer_rejected`.
 - `test_status_seed_and_sync_endpoints`: with `seed_demo_rules=True` on a fresh dir the three seed rules exist (names and targets exactly as in Behaviour 11), a second `create_app` on the same dir does not re-seed, and after deleting one rule a restart does not bring it back; `GET /api/status` has the documented keys, never a secret; `POST /api/sync` runs a backfill (respx) and returns the counts, and answers 502 `layer_unavailable` when the layer is down.
 
 `test_alerts_stream.py` (2)
-- `test_sse_frames_replay_live_and_keepalive`: `sse_frames` driven directly as an async generator (not through ASGITransport, which buffers): first frame `retry: 3000`; with `last_event_id` of the 1st of 3 stored alerts, the next frames replay alerts 2 and 3 exactly once each (`id:`, `event: alert`, one-line `data:` that parses to the Alert JSON); a published alert then arrives; with `keepalive_s=0.01` and silence a `: keep-alive` comment frame arrives; closing the generator unsubscribes (`broker` has 0 queues); a slow consumer's full queue drops the oldest item without raising.
+- `test_sse_frames_replay_live_and_keepalive`: `sse_frames` driven directly as an async generator (not through ASGITransport, which buffers): first frame `retry: 3000`; Last-Event-ID replay includes its full timestamp bucket; an alert with a lower suffix created between disconnect and reconnect is replayed, and client exact-ID dedupe removes alerts it already saw; inject an alert during replay whose ID sorts below the greatest replayed ID and verify it is emitted live (server dedupes only exact IDs emitted in replay); an identical queued replay ID is not emitted twice; overflow triggers REST reconciliation; silence yields keepalive, closing unsubscribes, and a slow consumer's full queue drops the oldest item.
 - `test_slack_notifier_line_and_failure_isolation`: a rule with `channels=["feed","slack"]` and a respx-mocked Slack URL: handling an event POSTs exactly `{"text": "[EKCH airport disruptions] 14 aircraft holding at EKCH, 11.7x the 90-day norm (score 0.87, confidence 0.60)"}`; a summary with `<&>` and a newline is escaped/flattened; Slack returning 500 twice (one retry) logs a WARNING and the alert is still stored and returned; a rule without `"slack"` triggers no POST; with no URL configured nothing is posted and `/api/status` shows `slack_configured: false`.
 
 `test_alerts_isolation.py` (1)
@@ -610,7 +616,15 @@ data: {"id":"alr_01M8J3A1B2C3D4E5F6G7H8J9KM","rule_id":"rul_…","rule_name":"Sy
 - Any change to the layer, its Contract, or `pyproject.toml`/`uv.lock` by the implementer.
 
 ## Review
-<filled in by the reviewer: verdict + numbered issues>
+CHANGES
+1. **MEDIUM — SSE replay/live dedupe can drop a new alert.** `sse_frames` subscribes before replay, then skips queued alerts whose id is `<=` the highest replayed id. Alert ids are ULIDs with random bits within a timestamp, not a monotonic sequence; an alert created during replay can sort below the last replayed id and be skipped despite not being in the replay snapshot. Track the IDs actually replayed (or otherwise dedupe exact IDs), rather than treating every lower id as already delivered.
+2. **LOW — 5000-ID seen bound conflicts with unconditional no-retro-alert claim.** After FIFO eviction, a delayed duplicate webhook for an old event can be processed against rules created since its first handling. Clarify this bounded-cache edge in the stated limits and phrase “rules created after an event was seen do not retro-alert” as applying while the event remains in the dedupe window; alternatively preserve a durable dedupe guarantee.
+
+Second review: T13a APPROVE; T13b CHANGES
+1. **T13b blocker — subscription cleanup can delete a subscription not owned by this app after reconfiguration.** Step 4 unconditionally calls `delete_subscription(stored.id)` before checking that the ID is present in the current layer's subscription list with the expected callback URL. If `ALERTS_LAYER_URL` now points at another layer, or the old ID is reused there, that ID can belong to a different callback; this contradicts “Never touch subscriptions whose URL differs.” Only delete the stored ID when the current layer's listed record has both that ID and the expected callback URL. `ALERTS_LAYER_URL` is not persisted, so do not infer ownership from the old local file alone.
+
+Final T13b review: APPROVE
+- Non-blocking integration note: `create_app` permits an injected `LayerClient`, while the persisted ownership identity is derived from `settings.layer_url`. Keep those origins aligned in tests and callers, or validate the injected client's normalized base URL against settings; otherwise a deliberately mismatched injected client would record the wrong layer identity. Production construction from settings is consistent.
 
 ## Deviations
-<filled in by the implementer>
+- The tests share `tests/alerts/alerts_fixtures.py` to avoid import collisions with other pytest `conftest.py` files.

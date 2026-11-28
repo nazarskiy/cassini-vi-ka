@@ -24,10 +24,12 @@ On top of it, build a **watchlist-alerts app** that uses only the layer's public
 **Judging:** a third of the score is team fit; business value and the pitch also count. Show a concrete user, real metrics and honest limits.
 
 ## 3. Current state (update after every task)
-- **28 Nov, 07:50** (usage limit hit 00:25 and 07:10; at most 3 agents run at once from now on):
+- **28 Nov** (at most 3 agents run at once):
   - Contract fully approved (schema, REST, webhooks, MCP). Plan and task board approved.
   - No RTL-SDR: the live feed comes from public APIs.
-  - T00, T01, T03, T09 done (package `seclayer`, Event model, EventStore, airfields, evidence store, live ingest; 171 tests). T08, T10, T11 done (watchlist detector, Copernicus S2 chips, REST + webhooks; 330 tests). T02a, T04a implementing; T05 spec being written. Next: T02b, T04b, T07, T12, T13 specs.
+  - T00–T04 and T08–T11 are implemented. Baseline suite verified with 408 passed and 2 optional real-data fixture skips.
+  - T05 replay and T13 alerts passed the Copenhagen integration check, including REST coverage evidence and signed alert deduplication. T06 backtest metrics are in implementation.
+  - Copenhagen replay data in `/tmp/cassini-ekch-backtest`: 24 of 36 planned slots fetched. The archive lacked all 12 requested 8 Sep slots, leaving 15 Sep as the only comparison week. T04 measured 1, 0 and 0 movements at 19:00–21:00 UTC on 22 Sep, versus 42, 43 and 37 the previous Monday.
   - CDSE credentials verified (token + catalog search OK, 28 Nov 00:10).
 
 ## 4. Contract (frozen once approved; changes need the user's OK)
@@ -105,18 +107,18 @@ Approved 28 Nov.
 |---|---|---|---|---|---|
 | T00 | Data-source spike: adsb.lol history for 2025 closure dates, live APIs, OpenSanctions aircraft, CDSE access | – | [research](docs/research/data-sources.md) | done | backtest = adsb.lol heatmap slots via Range requests; live = adsb.fi primary, adsb.lol fallback |
 | T01 | Skeleton: `pyproject` (uv), package layout, Pydantic `Event` model per §4.2, ULID, Parquet event store (append/query with Polars), config | – | T01 | done | 67 tests pass; orchestrator fix: pytest asyncio loop-scope line in pyproject |
-| T02 | Historical ADS-B ingest → normalized state-vector Parquet (icao24, t, lat, lon, alt, gs, track, callsign, squawk, nic, nacp) for airport radius + dates | T00, T01 | T02 | done | T02a decoder+plan, T02b Range download; smoke slot 23 MB in 8.6 s; core fetch (2.34 GB) running; follow-up: a transient HEAD disconnect aborts the run as "GitHub unusable" (retry wrapper used); 2025-09-26 slots 0-7 reported missing_in_archive (check) |
+| T02 | Historical ADS-B ingest → normalized state-vector Parquet (icao24, t, lat, lon, alt, gs, track, callsign, squawk, nic, nacp) for airport radius + dates | T00, T01 | T02 | done | T02a decoder+plan, T02b Range download. Copenhagen replay available with one baseline week. The core plan is 123 slots and about 2.34 GB. A transient HEAD disconnect can abort a fetch that can be resumed. |
 | T03 | Live ADS-B ingest from public APIs (adsb.lol, airplanes.live) by point/radius → same schema | T01 | T03 | done | 61 tests; smoke run vs adsb.fi LKPR: 14 rows |
-| T04 | Track segmentation + manoeuvre features: holding, go-around, diversion per airfield | T02 | T04 | done | T04a+T04b; EKCH 22 Sep 19:00: 3 holds, 2 diversions; 15 Sep: 0. hold_max_r_km=35 clips one hold (tune in T06) |
-| T05 | `airport_disruption` detector: hourly metrics, hour-of-week baseline, score/confidence, event emission | T04 | T05 | todo | |
-| T06 | Backtest: CPH, MUC, BRU/LGG, VNO closures → events + metrics (hit rate, detection lag vs official closure time, false alarms/day) | T05 | T06 | todo | pitch numbers |
+| T04 | Track segmentation + manoeuvre features: holding, go-around, diversion per airfield | T02 | T04 | done | T04a+T04b. The current replay detected 3 airframes holding and 3 diversions in the 18:00 UTC hour at EKCH on 22 Sep. |
+| T05 | `airport_disruption` detector: hourly metrics, hour-of-week baseline, score/confidence, event emission | T04 | [T05](specs/T05-airport-disruption.md) | implementing | T05a approved. Orchestrator bound the REST baseline reader to the app's configured data directory. |
+| T06 | Backtest: CPH, MUC, BRU/LGG, VNO closures → events + metrics (hit rate, signed onset difference, false alarms/day) | T05 | [T06](specs/T06-backtest.md) | approved | implementation follows T05. Report coverage and held-out control denominators. |
 | T07 | Live runner: rolling-window detection on live feed → store → webhook dispatch | T03, T05, T09 | T07 | todo | |
 | T08 | OpenSanctions aircraft → watchlist table + `watchlist_flight` detector | T02 | T08 | done | real watchlist: 343 rows, 201 with icao24; synthetic replay XX-SYN01 + guard verified |
 | T09 | Evidence store: track GeoJSON + sha256, served files | T01 | T09 | done | 19 tests; golden sha256 reproduced |
 | T10 | Copernicus chips: Sentinel-2 (and S1) airfield chip at event time via CDSE → evidence | T09 | T10 | done | Phase 1 (S2 best chip); S1 + pairs = phase 2; smoke EKCH: 24 Sep scene, 5.5% cloud, cache hit on rerun |
 | T11 | REST API + webhooks (subscriptions, HMAC, retries) | T01, T09 | T11 | done | T11a REST + T11b webhooks (HMAC, 4 attempts); smoke: 500 then 200, HMAC verified |
 | T12 | MCP server (5 tools) on the shared query module | T11 | T12 | todo | |
-| T13 | Alerts app backend: own subscriptions (target, rule, channel), webhook receiver, matching, alert feed | T11 | T13 | todo | REST + webhooks only |
+| T13 | Alerts app backend: own subscriptions (target, rule, channel), webhook receiver, matching, alert feed | T11 | [T13](specs/T13-alerts-backend.md) | done | Alerts and layer REST suite: 137 passed. Real replay verified one alert and the coverage evidence proxy. Orchestrator added `src/alertsapp` to the wheel package list. |
 | T14 | Alerts app UI: subscriptions, alert feed, evidence view with track map; Slack channel | T13 | T14 | todo | |
 | T15 | Demo script, pitch metrics, limits slide inputs | T06, T14 | – | todo | |
 

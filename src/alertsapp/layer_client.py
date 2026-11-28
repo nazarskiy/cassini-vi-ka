@@ -1,0 +1,152 @@
+"""HTTP client for the public security-layer REST API."""
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Mapping, Sequence
+
+import httpx
+
+
+class LayerError(Exception):
+    """Base class for layer API failures."""
+
+
+class LayerUnavailable(LayerError):
+    """Transport failure or layer server error."""
+
+
+class LayerRejected(LayerError):
+    """Layer rejected a request with a client error."""
+
+    def __init__(self, status_code: int, code: str | None = None) -> None:
+        self.status_code = status_code
+        self.code = code
+        super().__init__(f"layer rejected request ({status_code})")
+
+
+class LayerNotFound(LayerError):
+    """Requested layer resource was not found."""
+
+    def __init__(self, code: str | None = None) -> None:
+        self.code = code
+        super().__init__(code or "layer resource not found")
+
+
+@dataclass(frozen=True)
+class EventsPage:
+    items: list[dict[str, Any]]
+    next_cursor: str | None
+
+
+@dataclass(frozen=True)
+class EvidenceBlob:
+    content: bytes
+    media_type: str
+    sha256: str | None
+
+
+class LayerClient:
+    """Small async REST wrapper that never includes credentials in errors."""
+
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str | None,
+        *,
+        timeout_s: float = 10.0,
+        client: httpx.AsyncClient | None = None,
+    ) -> None:
+        headers = {"X-API-Key": api_key} if api_key else {}
+        self._client = client or httpx.AsyncClient(
+            base_url=base_url.rstrip("/"),
+            headers=headers,
+            timeout=timeout_s,
+            follow_redirects=False,
+        )
+        self._owns_client = client is None
+
+    def __repr__(self) -> str:
+        return "LayerClient()"
+
+    async def aclose(self) -> None:
+        if self._owns_client:
+            await self._client.aclose()
+
+    @staticmethod
+    def _error(response: httpx.Response) -> LayerError | None:
+        if response.is_success:
+            return None
+        code = None
+        try:
+            detail = response.json().get("detail")
+            if isinstance(detail, dict) and isinstance(detail.get("code"), str):
+                code = detail["code"]
+        except (ValueError, AttributeError):
+            pass
+        if response.status_code >= 500:
+            return LayerUnavailable(f"layer server error ({response.status_code})")
+        if response.status_code == 404:
+            return LayerNotFound(code)
+        return LayerRejected(response.status_code, code)
+
+    async def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        try:
+            response = await self._client.request(method, path, **kwargs)
+        except httpx.TransportError as exc:
+            raise LayerUnavailable("layer transport unavailable") from exc
+        error = self._error(response)
+        if error:
+            raise error
+        return response
+
+    async def list_events(
+        self,
+        *,
+        limit: int = 100,
+        cursor: str | None = None,
+        since: datetime | None = None,
+        types: Sequence[str] | None = None,
+    ) -> EventsPage:
+        params: list[tuple[str, str]] = [("limit", str(limit))]
+        if cursor is not None:
+            params.append(("cursor", cursor))
+        if since is not None:
+            params.append(("since", since.isoformat().replace("+00:00", "Z")))
+        for event_type in types or ():
+            params.append(("type", event_type))
+        response = await self._request("GET", "/v1/events", params=params)
+        body = response.json()
+        return EventsPage(body.get("items", []), body.get("next_cursor"))
+
+    async def list_subscriptions(self) -> list[dict[str, Any]]:
+        response = await self._request("GET", "/v1/subscriptions")
+        body = response.json()
+        return body if isinstance(body, list) else body.get("items", [])
+
+    async def create_subscription(
+        self, url: str, flt: Mapping[str, Any], secret: str
+    ) -> dict[str, Any]:
+        response = await self._request(
+            "POST", "/v1/subscriptions", json={"url": url, "filter": flt, "secret": secret}
+        )
+        return response.json()
+
+    async def delete_subscription(self, subscription_id: str) -> None:
+        try:
+            await self._request("DELETE", f"/v1/subscriptions/{subscription_id}")
+        except LayerNotFound:
+            return
+
+    async def get_evidence(self, event_id: str, evidence_id: str) -> EvidenceBlob:
+        response = await self._request(
+            "GET", f"/v1/events/{event_id}/evidence/{evidence_id}"
+        )
+        return EvidenceBlob(
+            response.content,
+            response.headers.get("content-type", "application/octet-stream").split(";")[0],
+            response.headers.get("X-Sha256"),
+        )
+
+    async def health(self) -> dict[str, Any]:
+        response = await self._request("GET", "/v1/health")
+        return response.json()

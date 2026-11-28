@@ -1,0 +1,257 @@
+"""FastAPI application for the standalone alert feed."""
+
+import asyncio
+import hashlib
+import json
+import logging
+import re
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+from pydantic import ValidationError
+
+from .engine import AlertEngine
+from .layer_client import LayerClient, LayerError, LayerNotFound, LayerRejected, LayerUnavailable
+from .matching import matching_rules
+from .models import Alert, AlertsPage, Rule, RuleCreate, StatusOut
+from .notify import AlertBroker, SlackNotifier, sse_frames
+from .seed import seed_demo_rules
+from .settings import AlertsSettings
+from .signature import verify_signature
+from .storage import AlertStore, RuleLimitError, RuleStore, StateStore, StoreError
+
+logger = logging.getLogger(__name__)
+MAX_HOOK_BYTES = 2_097_152
+RULE_ID = re.compile(r"^rul_[0-9A-HJKMNP-TV-Z]{26}$")
+ALERT_ID = re.compile(r"^alr_[0-9A-HJKMNP-TV-Z]{26}$")
+EVIDENCE_ID = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+
+
+def _err(status: int, code: str, message: str) -> HTTPException:
+    return HTTPException(status, {"code": code, "message": message})
+
+
+def create_app(
+    settings: AlertsSettings | None = None,
+    *,
+    layer_client: LayerClient | None = None,
+    start_sync: bool = True,
+) -> FastAPI:
+    settings = settings or AlertsSettings()
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    rules = RuleStore(settings.data_dir / "rules.json")
+    alerts = AlertStore(settings.data_dir / "alerts.json")
+    state = StateStore(settings.data_dir / "state.json")
+    if settings.seed_demo_rules:
+        seed_demo_rules(rules)
+    broker = AlertBroker()
+    slack = SlackNotifier(settings.slack_webhook_url.get_secret_value()) if settings.slack_webhook_url else None
+    key = settings.layer_api_key.get_secret_value() if settings.layer_api_key else None
+    if not key:
+        logger.warning("ALERTS_LAYER_API_KEY is not set: the layer will reject every request")
+    layer = layer_client or LayerClient(settings.layer_url, key)
+    engine = AlertEngine(rules, alerts, state, broker, slack)
+    from .layer_sync import LayerSync
+
+    layer_sync = LayerSync(settings, layer, engine, state, settings.data_dir / "layer_subscription.json")
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        task = asyncio.create_task(layer_sync.run_forever()) if start_sync else None
+        try:
+            yield
+        finally:
+            if task:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+            await layer.aclose()
+            if slack:
+                await slack.aclose()
+
+    app = FastAPI(title="Alerts API", lifespan=lifespan)
+    app.state.settings = settings
+    app.state.rules = rules
+    app.state.alerts = alerts
+    app.state.state = state
+    app.state.engine = engine
+    app.state.broker = broker
+    app.state.layer = layer
+    app.state.layer_sync = layer_sync
+    app.state.slack = slack
+    origins = [origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()]
+    if origins:
+        app.add_middleware(CORSMiddleware, allow_origins=origins,
+                           allow_methods=["GET", "POST", "PUT", "DELETE"], allow_credentials=False)
+
+    @app.get("/api/rules", response_model=list[Rule])
+    async def list_rules():
+        return rules.list()
+
+    @app.post("/api/rules", status_code=201, response_model=Rule)
+    async def create_rule(body: RuleCreate):
+        try:
+            return rules.create(body)
+        except RuleLimitError as exc:
+            raise _err(409, "rule_limit_reached", str(exc)) from exc
+        except StoreError as exc:
+            raise _err(500, "storage_error", "could not save rule") from exc
+
+    def get_rule(rule_id: str):
+        if not RULE_ID.fullmatch(rule_id) or (rule := rules.get(rule_id)) is None:
+            raise _err(404, "rule_not_found", "rule not found")
+        return rule
+
+    @app.get("/api/rules/{rule_id}", response_model=Rule)
+    async def read_rule(rule_id: str):
+        return get_rule(rule_id)
+
+    @app.put("/api/rules/{rule_id}", response_model=Rule)
+    async def update_rule(rule_id: str, body: RuleCreate):
+        get_rule(rule_id)
+        try:
+            return rules.update(rule_id, body)
+        except StoreError as exc:
+            raise _err(500, "storage_error", "could not save rule") from exc
+
+    @app.delete("/api/rules/{rule_id}", status_code=204)
+    async def delete_rule(rule_id: str):
+        get_rule(rule_id)
+        try:
+            rules.delete(rule_id)
+        except StoreError as exc:
+            raise _err(500, "storage_error", "could not delete rule") from exc
+        return Response(status_code=204)
+
+    @app.get("/api/alerts", response_model=AlertsPage)
+    async def list_alerts(
+        status: str | None = None,
+        rule_id: str | None = None,
+        limit: int = Query(50, ge=1, le=200),
+        cursor: str | None = None,
+    ):
+        if status not in (None, "new", "ack"):
+            raise HTTPException(422, "invalid status")
+        if cursor is not None and not ALERT_ID.fullmatch(cursor):
+            raise _err(400, "invalid_cursor", "malformed cursor")
+        items, next_cursor = alerts.list(status=status, rule_id=rule_id, limit=limit, cursor=cursor)
+        return {"items": items, "next_cursor": next_cursor, "new_total": alerts.count_new()}
+
+    def get_alert(alert_id: str):
+        alert = alerts.get(alert_id) if ALERT_ID.fullmatch(alert_id) else None
+        if alert is None:
+            raise _err(404, "alert_not_found", "alert not found")
+        return alert
+
+    @app.get("/api/alerts/{alert_id}", response_model=Alert)
+    async def read_alert(alert_id: str):
+        return get_alert(alert_id)
+
+    @app.post("/api/alerts/{alert_id}/ack", response_model=Alert)
+    async def ack_alert(alert_id: str):
+        get_alert(alert_id)
+        try:
+            return alerts.ack(alert_id)
+        except StoreError as exc:
+            raise _err(500, "storage_error", "could not acknowledge alert") from exc
+
+    @app.get("/api/alerts/{alert_id}/evidence/{ev_id}")
+    async def evidence(alert_id: str, ev_id: str):
+        alert = get_alert(alert_id)
+        if not EVIDENCE_ID.fullmatch(ev_id) or not any(
+            isinstance(item, dict) and item.get("id") == ev_id for item in alert.event.get("evidence", [])
+        ):
+            raise _err(404, "evidence_not_found", "evidence not found")
+        try:
+            blob = await layer.get_evidence(alert.event_id, ev_id)
+        except LayerNotFound as exc:
+            raise _err(404, exc.code or "evidence_not_found", "evidence not found") from exc
+        except LayerRejected as exc:
+            raise _err(502, "layer_rejected", "layer rejected evidence request") from exc
+        except LayerUnavailable as exc:
+            raise _err(502, "layer_unavailable", "layer is unavailable") from exc
+        evidence_item = next(item for item in alert.event["evidence"] if item.get("id") == ev_id)
+        digest = hashlib.sha256(blob.content).hexdigest()
+        expected = evidence_item.get("sha256")
+        if expected and digest != expected:
+            raise _err(502, "evidence_integrity_error", "evidence hash does not match event")
+        return Response(blob.content, media_type=blob.media_type, headers={
+            "X-Sha256": digest,
+            "Cache-Control": "private, max-age=31536000, immutable",
+            "X-Content-Type-Options": "nosniff",
+        })
+
+    @app.get("/api/stream")
+    async def stream(request: Request, last_event_id: str | None = Header(None, alias="Last-Event-ID")):
+        return StreamingResponse(
+            sse_frames(broker, alerts, last_event_id=last_event_id,
+                       is_disconnected=request.is_disconnected),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @app.get("/api/status", response_model=StatusOut)
+    async def status():
+        sync = layer_sync.status()
+        return {
+            "layer_url": settings.layer_url,
+            "layer_connected": sync.connected,
+            "subscription_id": layer_sync.subscription_id,
+            "last_webhook_at": sync.last_webhook_at,
+            "last_backfill_at": sync.last_backfill_at,
+            "last_error": sync.last_error,
+            "rules_total": len(rules.list()),
+            "alerts_new": alerts.count_new(),
+            "slack_configured": slack is not None,
+        }
+
+    @app.post("/api/sync")
+    async def sync_now():
+        try:
+            result = await layer_sync.backfill()
+        except LayerUnavailable as exc:
+            raise _err(502, "layer_unavailable", "layer is unavailable") from exc
+        except LayerRejected as exc:
+            raise _err(502, "layer_rejected", "layer rejected sync request") from exc
+        except StoreError as exc:
+            raise _err(500, "storage_error", "could not persist sync state") from exc
+        return {"fetched": result.fetched, "processed": result.processed,
+                "new_alerts": result.new_alerts, "truncated": result.truncated}
+
+    @app.post("/hooks/layer")
+    async def hook(request: Request):
+        length = request.headers.get("content-length")
+        if length and length.isdigit() and int(length) > MAX_HOOK_BYTES:
+            raise _err(413, "payload_too_large", "webhook body exceeds 2 MiB")
+        raw = await request.body()
+        if len(raw) > MAX_HOOK_BYTES:
+            raise _err(413, "payload_too_large", "webhook body exceeds 2 MiB")
+        secret = layer_sync.secret
+        if secret is None:
+            raise _err(503, "subscription_not_ready", "webhook secret not established yet")
+        signature = request.headers.get("X-Signature")
+        if not verify_signature(secret, raw, signature):
+            logger.warning("Rejected webhook signature from %s", request.client.host if request.client else "unknown")
+            raise _err(401, "invalid_signature", "missing or invalid X-Signature")
+        try:
+            body = json.loads(raw)
+        except (ValueError, UnicodeDecodeError):
+            body = None
+        if not isinstance(body, dict) or not isinstance(body.get("event"), dict):
+            raise _err(400, "invalid_payload", "expected {subscription_id, delivery_id, event}")
+        layer_sync.note_webhook()
+        result = engine.handle_event(body["event"], source="webhook")
+        status_value = {"processed": "processed", "duplicate": "duplicate", "invalid": "ignored"}[result.status]
+        return {"status": status_value, "alerts": len(result.alerts)}
+
+    static_dir = Path(__file__).parent / "static"
+    if static_dir.is_dir():
+        from fastapi.staticfiles import StaticFiles
+        app.mount("/", StaticFiles(directory=static_dir, html=True), name="ui")
+    return app
