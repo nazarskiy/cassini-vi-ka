@@ -10,7 +10,7 @@ from seclayer.filters import EventFilter
 API_DEFAULT_LIMIT: int = 50
 API_MAX_LIMIT: int = 100  # below EventStore.MAX_LIMIT (500) on purpose
 EVENT_QUERY_PARAMS: frozenset[str] = frozenset(
-    {"type", "airfield", "icao24", "h3", "bbox", "since", "until",
+    {"type", "airfield", "icao24", "domain", "port", "mmsi", "imo", "h3", "bbox", "since", "until",
      "min_score", "min_confidence", "limit", "cursor"}
 )
 BASELINE_QUERY_PARAMS: frozenset[str] = frozenset({"airfield", "metric", "since", "until"})
@@ -45,6 +45,10 @@ def get_event_filter(
     type_: list[str] | None = Query(None, alias="type"),
     airfield: list[str] | None = Query(None),
     icao24: list[str] | None = Query(None),
+    domain: list[str] | None = Query(None),
+    port: list[str] | None = Query(None),
+    mmsi: list[str] | None = Query(None),
+    imo: list[str] | None = Query(None),
     h3_: list[str] | None = Query(None, alias="h3"),
     bbox: str | None = Query(None, description="minLon,minLat,maxLon,maxLat"),
     since: str | None = Query(
@@ -60,6 +64,10 @@ def get_event_filter(
         "type": _join(type_),
         "airfield": _join(airfield),
         "icao24": _join(icao24),
+        "domain": _join(domain),
+        "port": _join(port),
+        "mmsi": _join(mmsi),
+        "imo": _join(imo),
         "h3": _join(h3_),
         "bbox": bbox,
         "since": since,

@@ -45,6 +45,11 @@ EVENT_SCHEMA: dict[str, pl.DataType | type[pl.DataType]] = {
     "subject_type_code": pl.Utf8,
     "subject_operator": pl.Utf8,
     "subject_airfield": pl.Utf8,
+    "subject_mmsi": pl.Utf8,
+    "subject_imo": pl.Utf8,
+    "subject_name": pl.Utf8,
+    "subject_flag": pl.Utf8,
+    "subject_port": pl.Utf8,
     "score": pl.Float64,
     "confidence": pl.Float64,
     "baseline_metric": pl.Utf8,
@@ -58,7 +63,13 @@ EVENT_SCHEMA: dict[str, pl.DataType | type[pl.DataType]] = {
     "related_json": pl.Utf8,
 }
 
-_SUBJECT_FIELDS = ("icao24", "registration", "callsign", "type_code", "operator", "airfield")
+_SUBJECT_FIELDS = ("icao24", "registration", "callsign", "type_code", "operator", "airfield",
+                   "mmsi", "imo", "name", "flag", "port")
+
+
+def _scan(files: Sequence[Path]) -> pl.LazyFrame:
+    """The only way the store opens event Parquet files (old files lack the newer columns)."""
+    return pl.scan_parquet(files, schema=EVENT_SCHEMA, missing_columns="insert")
 
 
 class InvalidCursorError(ValueError):
@@ -147,6 +158,14 @@ def _filter_expr(flt: EventFilter | None) -> pl.Expr:
             exprs.append(pl.col("subject_airfield").is_in(flt.airfield).fill_null(False))
         if flt.icao24 is not None:
             exprs.append(pl.col("subject_icao24").is_in(flt.icao24).fill_null(False))
+        if flt.domain is not None:
+            exprs.append(pl.col("domain").is_in(list(flt.domain)))
+        if flt.port is not None:
+            exprs.append(pl.col("subject_port").is_in(flt.port).fill_null(False))
+        if flt.mmsi is not None:
+            exprs.append(pl.col("subject_mmsi").is_in(flt.mmsi).fill_null(False))
+        if flt.imo is not None:
+            exprs.append(pl.col("subject_imo").is_in(flt.imo).fill_null(False))
         if flt.h3 is not None:
             by_res: dict[int, list[str]] = {}
             for cell in flt.h3:
@@ -224,7 +243,7 @@ class EventStore:
             pdir = self._partition_dir(part_date)
             existing_files = sorted(pdir.glob("part-*.parquet")) if pdir.exists() else []
             if existing_files:
-                existing = set(pl.scan_parquet(existing_files).select("id").collect()["id"].to_list())
+                existing = set(_scan(existing_files).select("id").collect()["id"].to_list())
                 evs = [e for e in evs if e.id not in existing]
             if not evs:
                 continue
@@ -250,7 +269,7 @@ class EventStore:
         files = sorted(pdir.glob("part-*.parquet")) if pdir.exists() else []
         if not files:
             return None
-        df = pl.scan_parquet(files).filter(pl.col("id") == event_id).head(1).collect()
+        df = _scan(files).filter(pl.col("id") == event_id).head(1).collect()
         if df.height == 0:
             return None
         return row_to_event(df.row(0, named=True))
@@ -268,7 +287,7 @@ class EventStore:
         cond = _filter_expr(flt)
         if cursor is not None:
             cond = cond & (pl.col("id") < cursor)
-        df = pl.scan_parquet(files).filter(cond).sort("id", descending=True).head(limit + 1).collect()
+        df = _scan(files).filter(cond).sort("id", descending=True).head(limit + 1).collect()
         next_cursor = None
         if df.height > limit:
             next_cursor = df["id"][limit - 1]
@@ -279,11 +298,11 @@ class EventStore:
         files = self._files()
         if not files:
             return 0
-        return pl.scan_parquet(files).filter(_filter_expr(flt)).select(pl.len()).collect().item()
+        return _scan(files).filter(_filter_expr(flt)).select(pl.len()).collect().item()
 
     def latest_detected_at(self) -> datetime | None:
         files = self._files()
         if not files:
             return None
-        value = pl.scan_parquet(files).select(pl.col("detected_at").max()).collect().item()
+        value = _scan(files).select(pl.col("detected_at").max()).collect().item()
         return None if value is None else value.astimezone(UTC)

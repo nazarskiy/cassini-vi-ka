@@ -185,3 +185,22 @@ def test_normalizers_and_area_parsing():
     assert isinstance(parse_area("12,50,13,56"), BBoxArea)
     with pytest.raises(ValueError):
         parse_area("not-an-area")
+
+
+def test_maritime_event_validates_and_matches_by_area_only(event):
+    from alerts_fixtures import make_event as make_raw
+
+    raw = make_raw(
+        type="watchlist_vessel", domain="maritime",
+        subject={"kind": "vessel", "mmsi": "273272850", "imo": "9302139", "name": "GEFEST",
+                 "flag": "RU", "port": "FIHMN"},
+        location={"h3": "871122135ffffff", "point": [27.183, 60.564]},
+    )
+    ev = LayerEvent.model_validate(raw)
+    assert ev.subject.mmsi == "273272850" and ev.subject.port == "FIHMN" and ev.domain == "maritime"
+    assert not rule_matches(build_rule(RuleCreate(name="AF", target=Target(kind="airfield", value="EKCH"))), ev)
+    assert not rule_matches(build_rule(RuleCreate(name="AC", target=Target(kind="aircraft", value="00ffee"))), ev)
+    parent = h3.cell_to_parent(ev.location.h3, 5)
+    assert rule_matches(build_rule(RuleCreate(name="Area", target=Target(kind="area", value=parent))), ev)
+    assert rule_matches(build_rule(RuleCreate(name="Any")), ev)
+    assert LayerEvent.model_validate(event).domain == "air"

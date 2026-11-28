@@ -49,12 +49,15 @@ class EventType(StrEnum):
     watchlist_flight = "watchlist_flight"
     gnss_interference = "gnss_interference"  # reserved, not emitted in MVP
     transponder_gap = "transponder_gap"  # reserved, not emitted in MVP
+    watchlist_vessel = "watchlist_vessel"
 
 
 class SubjectKind(StrEnum):
     aircraft = "aircraft"
     area = "area"
     airfield = "airfield"
+    vessel = "vessel"
+    port = "port"
 
 
 class EvidenceKind(StrEnum):
@@ -170,6 +173,20 @@ def _opt_str(upper: bool = False, lower: bool = False):
 
 _ICAO24_RE = re.compile(r"^[0-9a-f]{6}$")
 _AIRFIELD_RE = re.compile(r"^[A-Z0-9]{4}$")
+_MMSI_RE = re.compile(r"^\d{9}$")
+_IMO_RE = re.compile(r"^\d{7}$")
+_FLAG_RE = re.compile(r"^[A-Z]{2}$")
+_LOCODE_RE = re.compile(r"^[A-Z0-9]{5}$")
+_IMO_PREFIX_RE = re.compile(r"^IMO\s*", re.IGNORECASE)
+
+
+def normalize_imo(value: Any) -> Any:
+    """str: strip, drop a leading 'IMO' (case-insensitive) and following whitespace, '' -> None.
+    Non-str / None returned unchanged. Does NOT check the digits."""
+    if not isinstance(value, str):
+        return value
+    v = _IMO_PREFIX_RE.sub("", value.strip()).strip()
+    return v or None
 
 
 class Subject(_Base):
@@ -180,18 +197,36 @@ class Subject(_Base):
     type_code: str | None = None
     operator: str | None = None
     airfield: str | None = None
+    mmsi: str | None = None
+    imo: str | None = None
+    name: str | None = None
+    flag: str | None = None
+    port: str | None = None
 
     @field_validator("icao24", mode="before")
     @classmethod
     def _n_icao24(cls, v: Any) -> Any:
         return _opt_str(lower=True)(v)
 
-    @field_validator("registration", "callsign", "type_code", "airfield", mode="before")
+    @field_validator("registration", "callsign", "type_code", "airfield", "flag", "port", mode="before")
     @classmethod
     def _n_upper(cls, v: Any) -> Any:
         return _opt_str(upper=True)(v)
 
-    @field_validator("operator", mode="before")
+    @field_validator("mmsi", mode="before")
+    @classmethod
+    def _n_mmsi(cls, v: Any) -> Any:
+        return _opt_str()(v)
+
+    @field_validator("imo", mode="before")
+    @classmethod
+    def _n_imo(cls, v: Any) -> Any:
+        out = normalize_imo(v)
+        if out is None and isinstance(v, str) and _IMO_PREFIX_RE.sub("", v.strip()).strip() == "" and v.strip():
+            raise ValueError("imo must be 7 digits")  # a bare "IMO" is not an empty value
+        return out
+
+    @field_validator("operator", "name", mode="before")
     @classmethod
     def _n_plain(cls, v: Any) -> Any:
         return _opt_str()(v)
@@ -208,6 +243,35 @@ class Subject(_Base):
     def _check_airfield(cls, v: str | None) -> str | None:
         if v is not None and not _AIRFIELD_RE.match(v):
             raise ValueError("airfield must be a 4-char ICAO code")
+        return v
+
+
+    @field_validator("mmsi")
+    @classmethod
+    def _check_mmsi(cls, v: str | None) -> str | None:
+        if v is not None and not _MMSI_RE.match(v):
+            raise ValueError("mmsi must be 9 digits")
+        return v
+
+    @field_validator("imo")
+    @classmethod
+    def _check_imo(cls, v: str | None) -> str | None:
+        if v is not None and not _IMO_RE.match(v):
+            raise ValueError("imo must be 7 digits")
+        return v
+
+    @field_validator("flag")
+    @classmethod
+    def _check_flag(cls, v: str | None) -> str | None:
+        if v is not None and not _FLAG_RE.match(v):
+            raise ValueError("flag must be ISO 3166-1 alpha-2")
+        return v
+
+    @field_validator("port")
+    @classmethod
+    def _check_port(cls, v: str | None) -> str | None:
+        if v is not None and not _LOCODE_RE.match(v):
+            raise ValueError("port must be a 5-char UN/LOCODE")
         return v
 
 
@@ -249,7 +313,7 @@ class Provenance(_Base):
 class Event(_Base):
     id: str
     type: EventType
-    domain: Literal["air"] = "air"
+    domain: Literal["air", "maritime"] = "air"
     time: TimeInfo
     location: Location
     subject: Subject
@@ -282,6 +346,16 @@ class Event(_Base):
             raise ValueError("related must not contain the event's own id")
         if self.type == EventType.airport_disruption and self.baseline is None:
             raise ValueError("baseline is required for airport_disruption")
+        if self.type == EventType.watchlist_vessel and self.domain != "maritime":
+            raise ValueError("watchlist_vessel requires domain maritime")
+        if self.type in (EventType.airport_disruption, EventType.watchlist_flight) and self.domain != "air":
+            raise ValueError(f"{self.type.value} requires domain air")
+        kind = self.subject.kind
+        is_sea_kind = kind in (SubjectKind.vessel, SubjectKind.port)
+        if self.domain == "maritime" and not is_sea_kind:
+            raise ValueError("maritime events need subject.kind vessel or port")
+        if is_sea_kind and self.domain != "maritime":
+            raise ValueError("subject.kind vessel/port requires domain maritime")
         return self
 
     @property

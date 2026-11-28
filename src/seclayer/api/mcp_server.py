@@ -39,6 +39,8 @@ def mount_mcp(app: FastAPI) -> None:
     async def query_events(
         type: list[str] | str | None = None, airfield: list[str] | str | None = None,
         icao24: list[str] | str | None = None, h3: list[str] | str | None = None,
+        domain: list[str] | str | None = None, port: list[str] | str | None = None,
+        mmsi: list[str] | str | None = None, imo: list[str] | str | None = None,
         bbox: str | tuple[float, float, float, float] | None = None,
         since: str | None = None, until: str | None = None,
         min_score: float | None = None, min_confidence: float | None = None,
@@ -49,6 +51,7 @@ def mount_mcp(app: FastAPI) -> None:
             raise _tool_error("invalid_limit", "limit must be in 1..100")
         try:
             flt = EventFilter(type=type, airfield=airfield, icao24=icao24, h3=h3, bbox=bbox,
+                              domain=domain, port=port, mmsi=mmsi, imo=imo,
                               since=since, until=until, min_score=min_score, min_confidence=min_confidence)
         except (ValueError, TypeError) as exc:
             raise _tool_error("invalid_filter", str(exc).splitlines()[0]) from None

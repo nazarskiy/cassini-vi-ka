@@ -157,3 +157,29 @@ def test_blank_text_part(app):
     assert len(r_empty) == 1 and r_empty[0].WhichOneof("payload") == "message"
     assert "events at EKCH last 24h" in "".join(p.text for p in r_empty[0].message.parts)
     assert final_task(r_space).status.state == TaskState.TASK_STATE_INPUT_REQUIRED
+
+
+def test_query_by_data_port_filter(app):
+    from seclayer.testing import make_vessel_event
+    air, vessel = make_event(), make_vessel_event()
+    _seed(app, air, vessel)
+    [resp] = run_a2a(app, _msg(new_data_part({"skill": "query_events", "filter": {"port": ["fihmn"]}})))
+    task = final_task(resp)
+    assert task.status.state == TaskState.TASK_STATE_COMPLETED
+    _, parts = artifact_dicts(task)
+    data = parts[1]["data"]
+    assert data["count"] == 1 and data["events"][0] == compact_event_row(vessel)
+    assert data["filter"]["port"] == ["FIHMN"]
+
+
+def test_query_by_data_bad_mmsi(app):
+    [resp] = run_a2a(app, _msg(new_data_part({"skill": "query_events", "filter": {"mmsi": ["12"]}})))
+    task = final_task(resp)
+    assert task.status.state != TaskState.TASK_STATE_COMPLETED
+    assert "mmsi" in status_text(task)
+
+
+def test_watch_filter_accepts_domain():
+    from seclayer.a2a_agent.parser import parse_message
+    req = parse_message("", {"skill": "watch", "filter": {"domain": ["maritime"]}}, datetime(2026, 11, 28, tzinfo=UTC))
+    assert req.skill == "watch" and req.filter.domain == ["maritime"]

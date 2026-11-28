@@ -69,6 +69,11 @@ class LayerSubject(_LayerIn):
     type_code: str | None = None
     operator: str | None = None
     airfield: str | None = None
+    mmsi: str | None = None
+    imo: str | None = None
+    name: str | None = None
+    flag: str | None = None
+    port: str | None = None
 
 
 class LayerEvidence(_LayerIn):
@@ -89,6 +94,7 @@ class LayerBaseline(_LayerIn):
 class LayerEvent(_LayerIn):
     id: str
     type: str
+    domain: str = "air"
     time: LayerTime
     location: LayerLocation
     subject: LayerSubject

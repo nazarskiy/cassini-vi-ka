@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
-from typing import Annotated, Any, NamedTuple
+from typing import Annotated, Any, Literal, NamedTuple
 
 import h3
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from .models import H3_RESOLUTION, Event, EventType, UtcDatetime
+from .models import H3_RESOLUTION, Event, EventType, UtcDatetime, normalize_imo
 
 
 class BBox(NamedTuple):
@@ -20,6 +20,9 @@ class BBox(NamedTuple):
 
 
 _ICAO24_RE = re.compile(r"^[0-9a-f]{6}$")
+_MMSI_RE = re.compile(r"^\d{9}$")
+_IMO_RE = re.compile(r"^\d{7}$")
+_LOCODE_RE = re.compile(r"^[A-Z0-9]{5}$")
 
 
 def _to_list(v: Any) -> list[str] | None:
@@ -51,6 +54,10 @@ class EventFilter(BaseModel):
     type: list[EventType] | None = None
     airfield: list[str] | None = None
     icao24: list[str] | None = None
+    domain: list[Literal["air", "maritime"]] | None = None
+    port: list[str] | None = None  # UN/LOCODE, 5 chars, upper-cased
+    mmsi: list[str] | None = None  # 9 digits
+    imo: list[str] | None = None  # 7 digits, leading "IMO" stripped
     h3: list[str] | None = None
     bbox: BBox | None = None
     since: UtcDatetime | None = None
@@ -58,10 +65,52 @@ class EventFilter(BaseModel):
     min_score: Score | None = None
     min_confidence: Score | None = None
 
-    @field_validator("type", "airfield", "icao24", "h3", mode="before")
+    @field_validator("type", "airfield", "icao24", "h3", "port", "mmsi", "imo", mode="before")
     @classmethod
     def _listify(cls, v: Any) -> Any:
         return _to_list(v)
+
+    @field_validator("domain", mode="before")
+    @classmethod
+    def _listify_domain(cls, v: Any) -> Any:
+        items = _to_list(v)
+        if items is None:
+            return None
+        return [x.lower() if isinstance(x, str) else x for x in items]
+
+    @field_validator("port")
+    @classmethod
+    def _check_port(cls, v: list[str] | None) -> list[str] | None:
+        if v is None:
+            return None
+        v = [x.upper() for x in v]
+        for x in v:
+            if not _LOCODE_RE.match(x):
+                raise ValueError(f"port must be a 5-char UN/LOCODE: {x!r}")
+        return v
+
+    @field_validator("mmsi")
+    @classmethod
+    def _check_mmsi(cls, v: list[str] | None) -> list[str] | None:
+        if v is None:
+            return None
+        for x in v:
+            if not _MMSI_RE.match(x):
+                raise ValueError(f"mmsi must be 9 digits: {x!r}")
+        return v
+
+    @field_validator("imo")
+    @classmethod
+    def _check_imo(cls, v: list[str] | None) -> list[str] | None:
+        if v is None:
+            return None
+        out = []
+        for x in v:
+            n = normalize_imo(x)
+            if n is None or not _IMO_RE.match(n):
+                raise ValueError(f"imo must be 7 digits: {x!r}")
+            out.append(n)
+        return out
 
     @field_validator("airfield")
     @classmethod
@@ -135,6 +184,14 @@ class EventFilter(BaseModel):
         if self.airfield is not None and event.subject.airfield not in self.airfield:
             return False
         if self.icao24 is not None and event.subject.icao24 not in self.icao24:
+            return False
+        if self.domain is not None and event.domain not in self.domain:
+            return False
+        if self.port is not None and event.subject.port not in self.port:
+            return False
+        if self.mmsi is not None and event.subject.mmsi not in self.mmsi:
+            return False
+        if self.imo is not None and event.subject.imo not in self.imo:
             return False
         if self.h3 is not None:
             cell = event.location.h3

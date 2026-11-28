@@ -82,3 +82,60 @@ def make_event(
     }
     fields.update(overrides)
     return Event(**fields)
+
+
+def make_vessel_event(
+    *,
+    id: str | None = None,
+    start: datetime | None = None,
+    end: datetime | None = None,
+    detected_at: datetime | None = None,
+    lon: float = 27.183,
+    lat: float = 60.564,  # Hamina
+    mmsi: str | None = "273272850",
+    imo: str | None = "9302139",
+    name: str | None = "GEFEST",
+    flag: str | None = "RU",
+    port: str | None = "FIHMN",
+    score: float = 0.75,
+    confidence: float = 0.9,
+    **overrides: Any,
+) -> Event:
+    if start is None:
+        start = datetime(2026, 11, 28, 14, 0, tzinfo=UTC)
+    if end is None:
+        end = start
+    if detected_at is None:
+        detected_at = start + timedelta(minutes=5)
+    if id is None:
+        id = new_event_id(detected_at)
+    kind = overrides.pop("kind", SubjectKind.vessel)
+    fields: dict[str, Any] = {
+        "id": id,
+        "type": EventType.watchlist_vessel,
+        "domain": "maritime",
+        "time": {"start": start, "end": end, "detected_at": detected_at},
+        "location": Location.from_point(lon, lat),
+        "subject": Subject(kind=kind, mmsi=mmsi, imo=imo, name=name, flag=flag, port=port),
+        "score": score,
+        "confidence": confidence,
+        "baseline": None,
+        "summary": f"Listed vessel {name} (MMSI {mmsi}) in port {port}",
+        "evidence": [
+            Evidence(
+                id="ev1",
+                kind=EvidenceKind.track,
+                uri=f"evidence/{id}/ev1.geojson",
+                sha256=_SHA256,
+                source="Digitraffic Marine",
+                captured_at=detected_at,
+            )
+        ],
+        "provenance": Provenance(
+            detector="watchlist_vessel@0.1",
+            run_id="test-run",
+            sources=[Source(name="Digitraffic Marine", license="CC BY 4.0", retrieved_at=detected_at)],
+        ),
+    }
+    fields.update(overrides)
+    return Event(**fields)
