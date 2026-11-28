@@ -145,7 +145,7 @@ Approved 28 Nov.
 | T14 | Alerts app UI: subscriptions, alert feed, evidence view with track map; Slack channel | T13 | [T14](specs/T14-alerts-ui.md) | done | Same-origin UI on the existing service. |
 | T15 | Demo script, pitch metrics, limits slide inputs | T06, T14 | – | done | T15a: verified runbook + `scripts/demo_*.py`. T15b: `docs/pitch/PITCH.md` with final backtest numbers, limits, Q&A; RUNBOOK backtest section. T15c: `scripts/pitch_chart.py` + charts. Orchestrator fix: test count in PITCH.md. |
 | T16p | A2A text/data request parser (pure) | – | [T16](specs/T16-a2a.md) | done | 20 tests; strict data-part validation (see spec Deviations) |
-| T16a | A2A server: Agent Card, `/a2a`, skills `query_events` + `explain_event`, data and text requests | T11, T12 | [T16](specs/T16-a2a.md) | approved | §4.4 |
+| T16a | A2A server: Agent Card, `/a2a`, skills `query_events` + `explain_event`, data and text requests | T11, T12 | [T16](specs/T16-a2a.md) | done | §4.4. 541 tests; golden MCP test passes on old and refactored server. Card: watch, streaming, push off until T16b. Data-part numbers come back as floats (protobuf). |
 | T16b | A2A `watch` skill: streaming + push notifications, fed by new events | T16a, T07 | [T16](specs/T16-a2a.md) | approved | |
 | T16c | Scripted A2A customer agent + runbook section | T16a, T16b | [T16](specs/T16-a2a.md) | approved | demo: card → query → watch → push on `--demo-replay XX-SYN01` |
 

@@ -93,3 +93,31 @@ def test_store_from_settings(tmp_path):
     assert (tmp_path / "events").is_dir()
     assert store.append([make_event()]) == 1
     assert store.count() == 1
+
+
+def test_a2a_defaults():
+    s = Settings()
+    assert s.a2a_public_url is None and s.a2a_max_watches == 100 and s.a2a_watch_ttl_s == 3600.0
+
+
+def test_a2a_public_url_trailing_slash_stripped():
+    assert Settings(a2a_public_url="https://x.example.com/").a2a_public_url == "https://x.example.com"
+
+
+@pytest.mark.parametrize("bad", [0, 1001])
+def test_a2a_max_watches_bounds(bad):
+    with pytest.raises(ValidationError):
+        Settings(a2a_max_watches=bad)
+
+
+def test_a2a_watch_ttl_must_be_positive():
+    with pytest.raises(ValidationError):
+        Settings(a2a_watch_ttl_s=0)
+
+
+def test_a2a_env_names(monkeypatch):
+    monkeypatch.setenv("SECLAYER_A2A_PUBLIC_URL", "http://h:1/")
+    monkeypatch.setenv("SECLAYER_A2A_MAX_WATCHES", "7")
+    monkeypatch.setenv("SECLAYER_A2A_WATCH_TTL_S", "12.5")
+    s = Settings()
+    assert (s.a2a_public_url, s.a2a_max_watches, s.a2a_watch_ttl_s) == ("http://h:1", 7, 12.5)

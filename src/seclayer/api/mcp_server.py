@@ -2,20 +2,20 @@
 
 from __future__ import annotations
 
-import hmac
 import json
 from contextlib import asynccontextmanager
 from typing import Annotated, Any
 
 from fastapi import FastAPI
-from starlette.responses import JSONResponse
 from starlette.routing import Route
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, ImageContent, TextContent
 
+from seclayer.api.asgi_auth import AuthenticatedASGI as _AuthenticatedASGI
 from seclayer.api.routes import _baseline_series
+from seclayer.api.shared_views import compact_event_row, explain_event_text
 from seclayer.evidence.store import EvidenceIntegrityError, EvidenceNotFound, InvalidEvidenceUri, find_evidence
 from seclayer.filters import EventFilter
 
@@ -26,27 +26,6 @@ _JSON_LIMIT = 100 * 1024
 
 def _tool_error(code: str, message: str | None = None) -> ToolError:
     return ToolError(f"{code}: {message or code.replace('_', ' ')}")
-
-
-class _AuthenticatedASGI:
-    def __init__(self, app: FastAPI, inner: Any):
-        self.app, self.inner = app, inner
-
-    async def __call__(self, scope, receive, send):
-        if scope["type"] == "http":
-            headers = dict(scope.get("headers", []))
-            supplied = headers.get(b"x-api-key")
-            setting = self.app.state.settings.api_key
-            configured = None if setting is None else setting.get_secret_value()
-            if not configured or not configured.strip():
-                response = JSONResponse({"detail": {"code": "auth_not_configured", "message": "server API key is not configured"}}, status_code=503)
-                await response(scope, receive, send)
-                return
-            if supplied is None or not hmac.compare_digest(supplied, configured.encode("utf-8")):
-                response = JSONResponse({"detail": {"code": "invalid_api_key", "message": "missing or invalid X-API-Key"}}, status_code=401)
-                await response(scope, receive, send)
-                return
-        await self.inner(scope, receive, send)
 
 
 def mount_mcp(app: FastAPI) -> None:
@@ -74,9 +53,7 @@ def mount_mcp(app: FastAPI) -> None:
         except (ValueError, TypeError) as exc:
             raise _tool_error("invalid_filter", str(exc).splitlines()[0]) from None
         page = app.state.event_store.query(flt, limit=limit, cursor=None)
-        rows = [{"id": e.id, "type": e.type.value, "time": {"start": e.time.model_dump(mode="json")["start"]},
-                 "subject": e.subject.model_dump(mode="json"), "score": e.score,
-                 "confidence": e.confidence, "summary": e.summary} for e in page.items]
+        rows = [compact_event_row(e) for e in page.items]
         if not rows:
             return CallToolResult(content=[TextContent(type="text", text="no events match the filter")],
                                   structuredContent={"result": []})
@@ -97,14 +74,7 @@ def mount_mcp(app: FastAPI) -> None:
         event = app.state.event_store.get(id)
         if event is None:
             raise _tool_error("event_not_found", "event not found")
-        lines = [f"{event.type.value}: {event.summary}", f"Score: {event.score}; confidence: {event.confidence}."]
-        if event.baseline is not None:
-            b = event.baseline
-            lines.append(f"Baseline {b.metric}: observed {b.observed}, expected {b.expected}, ratio {b.ratio}, window {b.window_days} days.")
-        for ev in event.evidence:
-            lines.append(f"Evidence {ev.id}: kind={ev.kind.value}, source={ev.source}, captured_at={ev.captured_at}, sha256={ev.sha256}, uri={ev.uri}.")
-        lines.append("Event evidence supports the stated detection and does not establish attribution or intent.")
-        return "\n".join(lines)
+        return explain_event_text(event)
 
     @mcp.tool()
     async def compare_to_baseline(airfield: str, metric: str, since: str | None = None, until: str | None = None) -> dict:

@@ -262,6 +262,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         extensions.append(mount_mcp)
     except ImportError:
         log.info("MCP extension unavailable; starting REST and live runner")
+    # Order matters: lifespan hooks enter in order, so A2A (T16b: watch registry loop binding) must come
+    # before the runner thread starts, and on exit the runner closes first, then A2A, then dispatcher.close.
+    from seclayer.a2a_agent.mount import mount_a2a
+    extensions.append(mount_a2a)
     extensions.append(live_runner_extension(runner))
     app = create_app(settings, extensions=extensions)
     uvicorn.run(app, host=settings.host, port=settings.port, log_level=settings.log_level.lower())

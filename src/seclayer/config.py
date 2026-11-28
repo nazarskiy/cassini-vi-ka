@@ -30,6 +30,10 @@ class Settings(BaseSettings):
     # Unset -> MCP DNS-rebinding protection is off (the endpoint still requires X-API-Key).
     mcp_allowed_hosts: Annotated[list[str] | None, NoDecode] = None
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    # A2A agent interface (T16). Public base URL clients use; default derived from host/port.
+    a2a_public_url: str | None = None  # SECLAYER_A2A_PUBLIC_URL
+    a2a_max_watches: Annotated[int, Field(ge=1, le=1000)] = 100  # SECLAYER_A2A_MAX_WATCHES
+    a2a_watch_ttl_s: Annotated[float, Field(gt=0)] = 3600.0  # SECLAYER_A2A_WATCH_TTL_S
 
     @field_validator("data_dir")
     @classmethod
@@ -43,6 +47,11 @@ class Settings(BaseSettings):
             hosts = [h.strip() for h in v.split(",") if h.strip()]
             return hosts or None
         return v
+
+    @field_validator("a2a_public_url", mode="after")
+    @classmethod
+    def _strip_public_url(cls, v: str | None) -> str | None:
+        return v.rstrip("/") if v else v
 
     @field_validator("log_level", mode="before")
     @classmethod
