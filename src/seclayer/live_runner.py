@@ -13,6 +13,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+import httpx
 import polars as pl
 import uvicorn
 
@@ -28,23 +29,38 @@ from seclayer.detectors.watchlist_flight import (
     synthetic_replay_states,
     synthetic_watchlist,
 )
+from seclayer.detectors.watchlist_vessel import (
+    SYNTHETIC_RUN_PREFIX as VESSEL_RUN_PREFIX,
+)
+from seclayer.detectors.watchlist_vessel import (
+    run_detection as run_vessel_detection,
+)
+from seclayer.detectors.watchlist_vessel import (
+    synthetic_vessel_replay_states,
+    synthetic_vessel_static,
+)
+from seclayer.ingest.ais.settings import AisSettings
 from seclayer.ingest.poller import Clock, LivePoller, SystemClock
 from seclayer.ingest.providers import Point, ReadsbProvider, build_providers
 from seclayer.ingest.settings import IngestSettings
+from seclayer.live_maritime import MaritimeLoop
 from seclayer.sites import (
     AIRFIELD_RADIUS_RANGE,
     SiteExists,
     SiteRegistry,
     SiteRegistryError,
+    load_port_catalog,
     lookup_airfield,
 )
 from seclayer.store import EventStore
 from seclayer.watchlist.build import load_watchlist, load_watchlist_meta
+from seclayer.watchlist.vessels import synthetic_vessel_watchlist
 
 log = logging.getLogger(__name__)
 
 CHAIN_MARGIN_S = 5.0
 _ICAO_RE = re.compile(r"^[A-Z]{4}$")
+_LOCODE_RE = re.compile(r"^[A-Z]{2}[A-Z0-9]{3}$")
 
 
 @dataclass(frozen=True)
@@ -56,6 +72,9 @@ class LiveRunnerConfig:
     demo_replay: str | None = None  # registration of the synthetic aircraft (XX-SYN01); None = off
     demo_replay_delay_s: float = 60.0
     demo_replay_every_s: float | None = None  # None = fire once per process start
+    ais: bool = False  # run the AIS thread + vessel detection (main() sets it to `not --no-ais`)
+    vessel_lookback: timedelta = timedelta(hours=6)
+    demo_replay_vessel: str | None = None  # port LOCODE for the synthetic vessel event; None = off
 
 
 class _DispatchStore:
@@ -76,7 +95,8 @@ class _DispatchStore:
 class LiveRunner:
     def __init__(self, settings: Settings, ingest_settings: IngestSettings, config: LiveRunnerConfig,
                  *, providers: Sequence[ReadsbProvider] | None = None, clock: Clock | None = None,
-                 registry: SiteRegistry | None = None) -> None:
+                 registry: SiteRegistry | None = None, ais_settings: AisSettings | None = None,
+                 ais_client: httpx.Client | None = None) -> None:
         self._registry = registry if registry is not None else SiteRegistry.from_settings(settings)
         fields = tuple(str(x).upper() for x in config.airfields)
         if len(set(fields)) != len(fields):
@@ -100,7 +120,24 @@ class LiveRunner:
             log.warning("DEMO REPLAY ENABLED: synthetic watchlist_flight event for %s (SYNTHETIC, not a real detection) "
                         "after %.0f s%s", SYNTHETIC_REGISTRATION, config.demo_replay_delay_s,
                         f", repeating every {config.demo_replay_every_s:.0f} s" if config.demo_replay_every_s else ", once")
+        if config.vessel_lookback <= timedelta(0):
+            raise ValueError("vessel_lookback must be positive")
+        self._demo_vessel_port: str | None = None
+        if config.demo_replay_vessel is not None:
+            loc = config.demo_replay_vessel.strip().upper()
+            if not _LOCODE_RE.match(loc) or (self._registry.get_port(loc) is None and loc not in load_port_catalog()):
+                raise ValueError(f"unknown port: {loc}")
+            if config.demo_replay_delay_s < 0 or (config.demo_replay_every_s is not None and config.demo_replay_every_s <= 0):
+                raise ValueError("demo replay delay must be >= 0 and repeat interval > 0")
+            self._demo_vessel_port = loc
+            log.warning("DEMO REPLAY ENABLED: synthetic watchlist_vessel event for %s (SYNTHETIC, not a real detection) "
+                        "after %.0f s%s", loc, config.demo_replay_delay_s,
+                        f", repeating every {config.demo_replay_every_s:.0f} s" if config.demo_replay_every_s else ", once")
         self._demo_due: float | None = None
+        self._demo_vessel_due: float | None = None
+        self._ais_settings = ais_settings
+        self._ais_client = ais_client
+        self._maritime: MaritimeLoop | None = None
         self.settings, self.ingest_settings = settings, ingest_settings
         self.config = config
         self.interval_s = interval
@@ -198,6 +235,17 @@ class LiveRunner:
             log.error("live watchlist unavailable at %s/watchlist.parquet: %s", self.settings.data_dir, exc)
         self._thread = threading.Thread(target=self._run, name="seclayer-live-runner", daemon=False)
         self._thread.start()
+        if self.config.ais:
+            try:
+                ais_settings = self._ais_settings or AisSettings()
+                self._maritime = MaritimeLoop(
+                    app=app, registry=self._registry, data_dir=self.settings.data_dir, ais_settings=ais_settings,
+                    stop=self._stop, clock=self.clock, run_id=self.process_run_id,
+                    lookback=self.config.vessel_lookback, ais_client=self._ais_client)
+                self._maritime.start()
+            except Exception:
+                log.exception("maritime loop failed to start; aircraft runner continues")
+                self._maritime = None
 
     def close(self) -> None:
         self._stop.set()
@@ -206,8 +254,15 @@ class LiveRunner:
             thread.join(timeout=max(30.0, self.ingest_settings.request_timeout_s * (len(self.providers) + 1) + 5))
             if thread.is_alive():
                 log.error("live runner shutdown timed out; worker remains active")
-                return
-        self._thread = None
+        maritime = self._maritime
+        if maritime is not None:
+            timeout = max(30.0, (self._ais_settings or AisSettings()).request_timeout_s + 5)
+            if not maritime.join(timeout):
+                log.error("AIS thread shutdown timed out")
+            else:
+                self._maritime = None
+        if thread is not None and not thread.is_alive():
+            self._thread = None
 
     def _run(self) -> None:
         assert self._poller is not None and self._app is not None
@@ -215,10 +270,13 @@ class LiveRunner:
         try:
             if self.config.demo_replay is not None:
                 self._demo_due = poller.clock.monotonic() + self.config.demo_replay_delay_s
+            if self._demo_vessel_port is not None:
+                self._demo_vessel_due = poller.clock.monotonic() + self.config.demo_replay_delay_s
             while not self._stop.is_set():
                 cycle_started = poller.clock.monotonic()
                 self._cycle()
                 self._maybe_demo_replay()
+                self._maybe_demo_vessel_replay()
                 cycle_s = poller.clock.monotonic() - cycle_started
                 if cycle_s > self.interval_s and poller.clock.monotonic() - self._last_slow_warn >= 60.0:
                     self._last_slow_warn = poller.clock.monotonic()
@@ -227,8 +285,9 @@ class LiveRunner:
                 if self._stop.is_set():
                     break
                 wait = max(0.0, self.interval_s - (poller.clock.monotonic() - cycle_started))
-                if self._demo_due is not None:  # wake in time for the demo event
-                    wait = min(wait, max(0.0, self._demo_due - poller.clock.monotonic()))
+                for due in (self._demo_due, self._demo_vessel_due):  # wake in time for a demo event
+                    if due is not None:
+                        wait = min(wait, max(0.0, due - poller.clock.monotonic()))
                 poller.clock.sleep(wait)
             # Stop requested: flush buffered rows only; skip the final detection so shutdown stays fast.
             poller.flush()
@@ -302,6 +361,29 @@ class LiveRunner:
         except Exception:
             log.exception("demo replay failed")
 
+    def _maybe_demo_vessel_replay(self) -> None:
+        """Opt-in: emit the labelled synthetic watchlist_vessel event through the normal store + dispatch path."""
+        if self._demo_vessel_due is None or self._poller is None or self._poller.clock.monotonic() < self._demo_vessel_due:
+            return
+        every = self.config.demo_replay_every_s
+        self._demo_vessel_due = self._poller.clock.monotonic() + every if every else None
+        assert self._app is not None and self._demo_vessel_port is not None
+        try:
+            loc = self._demo_vessel_port
+            port = self._registry.get_port(loc) or load_port_catalog()[loc]
+            now = self._poller.clock.now()
+            adapter = _DispatchStore(self._app.state.event_store)
+            report = run_vessel_detection(
+                synthetic_vessel_replay_states(now, port), synthetic_vessel_static(now),
+                synthetic_vessel_watchlist(now), [port], adapter,
+                run_id=f"{VESSEL_RUN_PREFIX}{now:%Y%m%dT%H%M%S}", evidence=self._app.state.evidence_store,
+                detected_at=now, bypass_guard=True)
+            self._app.state.dispatcher.dispatch(adapter.new)
+            log.warning("demo replay: SYNTHETIC vessel event(s) emitted=%d dispatched=%d port=%s",
+                        report.inserted, len(adapter.new), loc)
+        except Exception:
+            log.exception("demo vessel replay failed")
+
     def _detect(self, now: datetime, intervals: dict[str, list[DataInterval]] | None = None) -> None:
         assert self._app is not None
         start = now - self.config.lookback
@@ -351,7 +433,17 @@ def live_runner_extension(runner: LiveRunner) -> Extension:
     return extension
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def _positive_float(text: str) -> float:
+    try:
+        v = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
+    if not v > 0:
+        raise argparse.ArgumentTypeError("must be > 0")
+    return v
+
+
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m seclayer.live_runner")
     parser.add_argument("--host")
     parser.add_argument("--port", type=int)
@@ -361,7 +453,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--demo-replay", metavar="REG", help="demo only: emit the SYNTHETIC XX-SYN01 watchlist event in-process")
     parser.add_argument("--demo-replay-delay-s", type=float, default=60.0)
     parser.add_argument("--demo-replay-every-s", type=float)
-    args = parser.parse_args(argv)
+    parser.add_argument("--demo-replay-vessel", nargs="?", const="FIHEL", metavar="LOCODE",
+                        help="demo only: emit a SYNTHETIC watchlist_vessel event at this port (default FIHEL)")
+    parser.add_argument("--no-ais", action="store_true", help="do not run the AIS ingest + vessel detection thread")
+    parser.add_argument("--vessel-lookback-h", type=_positive_float, default=6.0)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     settings = get_settings()
     update = {}
     if args.host: update["host"] = args.host
@@ -370,7 +470,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     ingest = IngestSettings()
     config = LiveRunnerConfig(tuple(args.airfield), args.radius_nm, interval_s=args.interval_s,
                                demo_replay=args.demo_replay, demo_replay_delay_s=args.demo_replay_delay_s,
-                               demo_replay_every_s=args.demo_replay_every_s)
+                               demo_replay_every_s=args.demo_replay_every_s, ais=not args.no_ais,
+                               vessel_lookback=timedelta(hours=args.vessel_lookback_h),
+                               demo_replay_vessel=args.demo_replay_vessel)
     registry = SiteRegistry.from_settings(settings)
     runner = LiveRunner(settings, ingest, config, registry=registry)
     extensions: list[Extension] = []

@@ -207,7 +207,7 @@ Approved 28 Nov.
 | T21 | Live AIS ingest (Digitraffic) → vessel-state Parquet + static metadata | – | [T21](specs/T21-ais-ingest.md) | done | 71 tests. Smoke vs Digitraffic: 1081 positions + 968 static rows first poll; incremental `from` ~515 rows/cycle; status `data/status/ais_ingest.json` |
 | T22 | Vessel watchlist (OpenSanctions maritime: sanction + shadow fleet) | – | [T22](specs/T22-vessel-watchlist.md) | done | 32 tests. Real build: 5795 rows / 5772 entities (4876 sanction, 896 shadow); GEFEST (mmsi 273272850) matches. `data/vessel_watchlist.parquet` built here |
 | T23 | `watchlist_vessel` detector + port status computation | T18, T19, T21, T22 | [T23](specs/T23-watchlist-vessel.md) | done | 32 tests (guard: 6 h visit gap + 24 h continuation horizon). Real AIS snapshot, 17 ports: 0 events at 12 nm, 18 real sanctioned/shadow tankers at 30 nm (approach zones, e.g. DOZOR at FIKTK, GELIOS/NERO at FISKV) |
-| T24 | Live runner maritime loop, vessel demo replay, `GET /v1/status`, MCP `get_status`, A2A text additions | T20, T23 | T24 | todo | |
+| T24 | Live runner maritime loop, vessel demo replay, `GET /v1/status`, MCP `get_status`, A2A text additions | T20, T23 | [T24](specs/T24-live-maritime-status.md) | done | T24a: AIS thread in the layer, `--no-ais`, `--demo-replay-vessel`, 19 tests. Live smoke: synthetic event webhooked; runtime zone XXGOF (30 nm) caught 3 real shadow-fleet tankers (GELIOS, NERO, KHRIZOLIT) → signed webhooks; SIGINT ~1 s. T24b: `/v1/status` (10 s cache), MCP + A2A `status`, `count_by`; smoke FIHEL 46 vessels |
 | T25 | Alerts app: port/vessel targets, maritime rendering, live monitoring board; dev console Sites | T19, T24 | T25 | todo | |
 | T26 | Runbook, pitch, state update for live sites | T25 | – | todo | |
 

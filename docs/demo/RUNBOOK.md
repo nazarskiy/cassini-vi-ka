@@ -187,3 +187,19 @@ curl -s $H 127.0.0.1:8210/a2a -d '{"jsonrpc":"2.0","id":"g1","method":"GetTask",
 curl -s $H 127.0.0.1:8210/a2a -d '{"jsonrpc":"2.0","id":"c1","method":"CancelTask","params":{"id":"<task id>"}}'
 ```
 Known limits: tasks, watches and push configs live in memory in the layer process (a restart drops them; watches also end after `SECLAYER_A2A_WATCH_TTL_S`, default 3600 s, and are capped at `SECLAYER_A2A_MAX_WATCHES`, default 100); push URLs are not screened; push delivery is at-least-once (the script dedupes on `event.id`); cancel customer scripts before stopping the layer. Registration and callsign are not watch keys, only `icao24`.
+
+## Maritime live loop and vessel demo (T24a)
+
+The layer process now runs AIS ingest (Digitraffic Marine) and the `watchlist_vessel` detector in its own thread `seclayer-ais`, next to the aircraft runner. Events go through the same store and dispatcher, so webhooks and A2A watches see them.
+
+```bash
+SECLAYER_API_KEY=demo-key uv run python -m seclayer.live_runner                       # AIS on by default
+SECLAYER_API_KEY=demo-key uv run python -m seclayer.live_runner --no-ais              # aircraft only
+SECLAYER_API_KEY=demo-key uv run python -m seclayer.live_runner --demo-replay-vessel --demo-replay-delay-s 20 --demo-replay-every-s 45
+```
+- `--demo-replay-vessel [LOCODE]` (flag alone = FIHEL) emits a labelled SYNTHETIC `watchlist_vessel` event (MMSI 999000001, summary starts `SYNTHETIC:`, run id `synthetic-...`). It shares `--demo-replay-delay-s` and `--demo-replay-every-s` with `--demo-replay`, works with `--no-ais` and without the vessel watchlist file.
+- `--vessel-lookback-h` (default 6) bounds the position scan per cycle.
+- One writer rule: do not run `python -m seclayer.ingest.ais` on the same `data/` while the layer runs AIS (static.parquet has a single writer). Use `--no-ais` if the standalone ingest runs.
+- Needs `data/vessel_watchlist.parquet` (`python -m seclayer.watchlist.vessels`). It is re-read when its mtime changes; if missing the log shows one `vessel watchlist missing` error and ingest continues.
+- Expected log lines: `DEMO REPLAY ENABLED: synthetic watchlist_vessel event for FIHEL ...`, then every 60 s `vessel detection: ports=8 candidates=0 inserted=0 suppressed=0 in 0.4 s`, and `demo replay: SYNTHETIC vessel event(s) emitted=1 dispatched=1 port=FIHEL`.
+- Shutdown: SIGINT stops both threads; an in-flight HTTP request can delay it up to the request timeout.
