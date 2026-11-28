@@ -1,5 +1,5 @@
 # T01 Skeleton: package, Event model, Parquet event store, config
-Status: approved
+Status: done
 Brief: uv-managed Python package `seclayer` with the Pydantic v2 `Event` model (exact §4.2 schema), `EventFilter` (§4.3), a Polars/Parquet `EventStore`, and env-based settings. Every other task imports these interfaces.
 
 ## Goal

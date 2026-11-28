@@ -1,0 +1,9 @@
+{"msg":"No error","now":1795821216001,"total":3,"ctime":1795821216001,"ptime":0,"ac":[
+ {"hex":"472fd0","type":"adsb_icao","flight":"JSD815  ","r":"HA-SCU","t":"C650","alt_baro":12825,"alt_geom":12800,
+  "gs":314.0,"track":213.44,"baro_rate":1536,"squawk":"1466","lat":49.895508,"lon":13.894742,"nic":5,"nac_p":5,
+  "seen_pos":0.052,"seen":0.1},
+ {"hex":"49d328","type":"adsb_icao","flight":"ISR769  ","r":"OK-TSU","t":"B738","alt_baro":"ground","alt_geom":1375,
+  "gs":49.5,"track":306.87,"baro_rate":-192,"squawk":"1000","lat":50.100135,"lon":14.261701,"nic":8,"nac_p":9,
+  "seen_pos":18.235,"seen":18.2},
+ {"hex":"49f01f","type":"adsb_icao_nt","r":"GND","t":"GND","alt_baro":"ground","gs":16.5,"track":140.62,
+  "lat":50.109478,"lon":14.266885,"nic":10,"nac_p":10,"seen_pos":26.122,"seen":26.1}]}
