@@ -1,0 +1,9 @@
+{"id":"ofac-1","caption":"RF-82011","schema":"Airplane","properties":{"name":["RF-82011"],"model":["Test model"],"programId":["US-RUSHAR"],"sourceUrl":["https://example.invalid/ofac-1"],"registrationNumber":["15405B"]}}
+{"id":"ofac-2","caption":"RA-76686","schema":"Airplane","properties":{"name":["RA-76686"],"model":["Test model"],"programId":["US-RUSHAR"],"sourceUrl":["https://example.invalid/ofac-2"]}}
+{"id":"NK-3","caption":"RA-02791","schema":"Airplane","properties":{"name":["RA-02791","M-VITO"],"model":["Test model"],"programId":["US-CYB"],"sourceUrl":["https://example.invalid/NK-3"],"registrationNumber":["140AE7"],"country":["ru"]}}
+{"id":"ofac-4","caption":"YV3033","schema":"Airplane","properties":{"name":["YV3033"],"model":["Test model"],"programId":["US-VEN"],"sourceUrl":["https://example.invalid/ofac-4"],"registrationNumber":["YV3033"]}}
+{"id":"ofac-5","caption":"MSN 550","schema":"Airplane","properties":{"name":["MSN 550"],"model":["Test model"],"programId":["US-IRAN"],"sourceUrl":["https://example.invalid/ofac-5"],"registrationNumber":["2-WGLP"]}}
+{"id":"ofac-6","caption":"M-SAAN","schema":"Airplane","properties":{"name":["M-SAAN"],"model":["Test model"],"programId":["US-CYB"],"sourceUrl":["https://example.invalid/ofac-6"],"registrationNumber":["424B32"]}}
+{"id":"ofac-7","caption":"ZZ-AAA","schema":"Airplane","properties":{"name":["ZZ-AAA"],"model":["Test model"],"programId":["US-NK"],"sourceUrl":["https://example.invalid/ofac-7"]}}
+{"id":"co-1","schema":"Company","properties":{"name":["Not a plane"]}}
+{"id":"bad","schema":"Airplane","properties":{

@@ -27,7 +27,7 @@ On top of it, build a **watchlist-alerts app** that uses only the layer's public
 - **28 Nov, 06:30** (agents paused 00:25–06:26 on the usage limit):
   - Contract fully approved (schema, REST, webhooks, MCP). Plan and task board approved.
   - No RTL-SDR: the live feed comes from public APIs.
-  - T00, T01, T03, T09 done (package `seclayer`, Event model, EventStore, airfields, evidence store, live ingest; 171 tests). T10 done (Copernicus S2 chips, 195 tests). T08, T11a implementing; T02 spec in review; T04 spec in revision.
+  - T00, T01, T03, T09 done (package `seclayer`, Event model, EventStore, airfields, evidence store, live ingest; 171 tests). T08, T10 done (watchlist detector, Copernicus S2 chips; 226 tests). T11a implementing; T02 spec in review; T04 spec in revision.
   - CDSE credentials verified (token + catalog search OK, 28 Nov 00:10).
 
 ## 4. Contract (frozen once approved; changes need the user's OK)
@@ -111,7 +111,7 @@ Approved 28 Nov.
 | T05 | `airport_disruption` detector: hourly metrics, hour-of-week baseline, score/confidence, event emission | T04 | T05 | todo | |
 | T06 | Backtest: CPH, MUC, BRU/LGG, VNO closures → events + metrics (hit rate, detection lag vs official closure time, false alarms/day) | T05 | T06 | todo | pitch numbers |
 | T07 | Live runner: rolling-window detection on live feed → store → webhook dispatch | T03, T05, T09 | T07 | todo | |
-| T08 | OpenSanctions aircraft → watchlist table + `watchlist_flight` detector | T02 | T08 | implementing | |
+| T08 | OpenSanctions aircraft → watchlist table + `watchlist_flight` detector | T02 | T08 | done | real watchlist: 343 rows, 201 with icao24; synthetic replay XX-SYN01 + guard verified |
 | T09 | Evidence store: track GeoJSON + sha256, served files | T01 | T09 | done | 19 tests; golden sha256 reproduced |
 | T10 | Copernicus chips: Sentinel-2 (and S1) airfield chip at event time via CDSE → evidence | T09 | T10 | done | Phase 1 (S2 best chip); S1 + pairs = phase 2; smoke EKCH: 24 Sep scene, 5.5% cloud, cache hit on rerun |
 | T11 | REST API + webhooks (subscriptions, HMAC, retries) | T01, T09 | T11 | implementing | |
