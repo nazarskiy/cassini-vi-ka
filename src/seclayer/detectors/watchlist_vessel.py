@@ -371,13 +371,14 @@ def build_event(
     st = visit.static
     port = visit.port
     name = st.get("name") or primary.name
+    flag = primary.flag or next((m.flag for m in visit.matches if m.flag), None)  # orchestrator fix: flag from any match
 
     score = round(max(config.score_by_risk.get(m.risk_class, 0.75) for m in visit.matches), 3)
     confidence = round(max(config.confidence_by_kind.get(m.match_kind, 0.6) for m in visit.matches), 3)
     best_kind = max(visit.matches, key=lambda m: config.confidence_by_kind.get(m.match_kind, 0.6)).match_kind
 
     subject = Subject(
-        kind=SubjectKind.vessel, mmsi=visit.mmsi, imo=st.get("imo"), name=name, flag=primary.flag,
+        kind=SubjectKind.vessel, mmsi=visit.mmsi, imo=st.get("imo"), name=name, flag=flag,
         callsign=st.get("callsign"), port=port.locode,
     )
     dist = last["dist_nm"]
@@ -390,8 +391,8 @@ def build_event(
     else:
         risk_word = "Sanctioned" if primary.risk_class == "sanction" else "Shadow-fleet"
         text = f"{risk_word} {_kind_word(st.get('ship_type'))} {upper}"
-        if primary.flag:
-            text += f" ({primary.flag})"
+        if flag:
+            text += f" ({flag})"
         text += f" inside {port.name} port zone ({port.locode}), {dist:.1f} nm from port"
         nav = nav_text(last["nav_status"])
         if nav:
