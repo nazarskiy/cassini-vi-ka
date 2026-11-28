@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Security Event Layer · Console</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body data-mode="dev">
+  <a class="skip-link" href="#view">Skip to content</a>
+  <header id="app-header" class="topbar">
+    <div id="brand" class="brand"><span class="mark" aria-hidden="true">S</span><span>SECURITY EVENT LAYER <small>CONSOLE</small></span></div>
+    <div id="mode-switch" class="mode-switch" role="group" aria-label="Console mode">
+      <button id="mode-dev" type="button" aria-pressed="true">Dev</button>
+      <button id="mode-customer" type="button" aria-pressed="false">Customer</button>
+    </div>
+    <div class="pills" aria-label="Service status">
+      <span id="pill-layer" class="pill muted">layer …</span>
+      <span id="pill-alerts" class="pill muted">alerts …</span>
+      <span id="pill-a2a" class="pill muted">A2A …</span>
+      <span id="pill-mcp" class="pill muted">MCP …</span>
+      <button id="btn-settings" class="btn quiet-dark" type="button">Settings</button>
+    </div>
+  </header>
+  <nav id="dev-nav" class="devnav" aria-label="Console sections"></nav>
+  <div id="boot-error" class="notice bad" role="alert" hidden>The console server did not answer on /console/api/config. Start it with <code>python -m devconsole</code>.</div>
+  <noscript><div class="notice bad">This console needs JavaScript.</div></noscript>
+  <main id="view" tabindex="-1"></main>
+
+  <dialog id="settings-dialog" aria-labelledby="settings-title">
+    <form method="dialog" class="settings-form" onsubmit="return false">
+      <h2 id="settings-title">Settings</h2>
+      <p class="muted">The key is stored only in this browser (localStorage) and sent as X-API-Key through the proxy. Leave empty to use the key configured on the console server.</p>
+      <label class="field" for="input-api-key">Layer API key override
+        <input id="input-api-key" type="password" autocomplete="off">
+      </label>
+      <div class="toolbar">
+        <button id="btn-save-settings" class="btn primary" type="button">Save</button>
+        <button id="btn-clear-key" class="btn" type="button">Clear key</button>
+        <button id="btn-clear-traffic" class="btn danger" type="button">Clear recorded traffic</button>
+        <button id="btn-close-settings" class="btn quiet" type="button">Close</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast-region" class="toast-region" role="status"></div>
+  <div id="live-region" class="visually-hidden" aria-live="polite"></div>
+
+  <script type="module">
+    import { start } from "./js/core.js";
+    const mods = ["dev-overview","dev-events","dev-baselines","dev-airfields","dev-webhooks","dev-mcp","dev-a2a","dev-traffic","dev-data","customer"];
+    await Promise.allSettled(mods.map(m => import(`./js/${m}.js`).catch(e => console.error("tab failed", m, e))));
+    start();
+  </script>
+</body>
+</html>

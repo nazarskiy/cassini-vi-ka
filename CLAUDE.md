@@ -24,6 +24,10 @@ On top of it, build a **watchlist-alerts app** that uses only the layer's public
 **Judging:** a third of the score is team fit; business value and the pitch also count. Show a concrete user, real metrics and honest limits.
 
 ## 3. Current state (update after every task)
+- **28 Nov, 13:45** (dev console, T17):
+  - New process `python -m devconsole` (port 8300; env `CONSOLE_LAYER_URL`, `CONSOLE_LAYER_API_KEY`, `CONSOLE_ALERTS_URL`, `CONSOLE_PUBLIC_URL`, `CONSOLE_LAYER_DATA_DIR`). One page, Dev | Customer switch. Dev tabs: Overview, Events (+evidence map, sha256 check), Baselines, Airfields, Webhooks (test subscription + HMAC check), MCP, A2A (composer, stream, watch, push to console, tasks, timeline, raw JSON-RPC), Traffic (every proxied REST/MCP/A2A call + inbound pushes/webhooks, live), Data (read-only data dir). Customer: alert feed, ack, rules, "ask the layer".
+  - Same-origin recording proxy (`/proxy/layer`, `/proxy/alerts`, path allowlist, key injection, secrets redacted). Changes nothing in `src/seclayer` or `src/alertsapp`. Limit: clients that call the layer directly are not recorded.
+  - Verified in headless Chromium against layer + alerts app + `--demo-replay-every-s 45`: all tabs 0 JS errors; A2A watch via stream and via push, cancel; webhook HMAC verified; evidence sha256 match. Suite: 622 passed, 5 skipped; JS `node --test tests/devconsole_js/*.mjs` 32 passed.
 - **28 Nov, 13:15** (A2A, T16):
   - The layer is now an A2A agent (§4.4): public Agent Card, `/a2a` with X-API-Key, skills `query_events`, `explain_event`, `watch` (push + streaming).
   - Orchestrator e2e on this Mac (`live_runner --demo-replay XX-SYN01 --demo-replay-every-s 20` + alerts app + `scripts/demo_a2a_customer.py`): push mode got 2 distinct synthetic events, 0 duplicates, then cancelled; stream mode 1 event, then cancelled. Raw-curl `explain` over A2A returned the event explanation. The alerts app still got the signed webhooks (4 alerts), with no errors in the layer log. Runbook: last section of `docs/demo/RUNBOOK.md`.
@@ -154,6 +158,7 @@ Approved 28 Nov.
 | T16a | A2A server: Agent Card, `/a2a`, skills `query_events` + `explain_event`, data and text requests | T11, T12 | [T16](specs/T16-a2a.md) | done | §4.4. 541 tests; golden MCP test passes on old and refactored server. Card: watch, streaming, push off until T16b. Data-part numbers come back as floats (protobuf). |
 | T16b | A2A `watch` skill: streaming + push notifications, fed by new events | T16a, T07 | [T16](specs/T16-a2a.md) | done | Dispatcher listener (a raising listener can't block webhooks); push retries 0/1/4/16 s, pending cap 1000; TTL + watch cap. |
 | T16c | Scripted A2A customer agent + runbook section | T16a, T16b | [T16](specs/T16-a2a.md) | done | `scripts/demo_a2a_customer.py` (push / stream). Orchestrator e2e verified, see §3. |
+| T17 | Dev/Customer console: recording proxy, A2A/MCP/REST/webhook/data UI, shallow customer view | T11, T12, T13, T16 | [T17](specs/T17-dev-console.md) | done | T17a server (53 tests), T17b shell + layer tabs + customer, T17c A2A/MCP/Traffic (32 JS tests). One fix round after a headless-browser check. Orchestrator fix: `src/devconsole` + static in pyproject wheel. Open: A2A Tasks action buttons wrap; v1 push-config-set params are a guess (button marked experimental). |
 
 ## 6. Repo map
 - [CLAUDE.md](CLAUDE.md): project context, Contract, current state, task board.
