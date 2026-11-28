@@ -24,10 +24,10 @@ On top of it, build a **watchlist-alerts app** that uses only the layer's public
 **Judging:** a third of the score is team fit; business value and the pitch also count. Show a concrete user, real metrics and honest limits.
 
 ## 3. Current state (update after every task)
-- **28 Nov, 06:30** (agents paused 00:25–06:26 on the usage limit):
+- **28 Nov, 07:50** (usage limit hit 00:25 and 07:10; at most 3 agents run at once from now on):
   - Contract fully approved (schema, REST, webhooks, MCP). Plan and task board approved.
   - No RTL-SDR: the live feed comes from public APIs.
-  - T00, T01, T03, T09 done (package `seclayer`, Event model, EventStore, airfields, evidence store, live ingest; 171 tests). T08, T10 done (watchlist detector, Copernicus S2 chips; 226 tests). T11a implementing; T02 spec in review; T04 spec in revision.
+  - T00, T01, T03, T09 done (package `seclayer`, Event model, EventStore, airfields, evidence store, live ingest; 171 tests). T08, T10 done (watchlist detector, Copernicus S2 chips; 226 tests). T11a implementing; T02, T04 specs in final revision. Next: T05, T07, T12, T13 specs.
   - CDSE credentials verified (token + catalog search OK, 28 Nov 00:10).
 
 ## 4. Contract (frozen once approved; changes need the user's OK)
@@ -114,7 +114,7 @@ Approved 28 Nov.
 | T08 | OpenSanctions aircraft → watchlist table + `watchlist_flight` detector | T02 | T08 | done | real watchlist: 343 rows, 201 with icao24; synthetic replay XX-SYN01 + guard verified |
 | T09 | Evidence store: track GeoJSON + sha256, served files | T01 | T09 | done | 19 tests; golden sha256 reproduced |
 | T10 | Copernicus chips: Sentinel-2 (and S1) airfield chip at event time via CDSE → evidence | T09 | T10 | done | Phase 1 (S2 best chip); S1 + pairs = phase 2; smoke EKCH: 24 Sep scene, 5.5% cloud, cache hit on rerun |
-| T11 | REST API + webhooks (subscriptions, HMAC, retries) | T01, T09 | T11 | implementing | |
+| T11 | REST API + webhooks (subscriptions, HMAC, retries) | T01, T09 | T11 | implementing | T11a done (REST, 17 tests, smoke OK); T11b webhooks next |
 | T12 | MCP server (5 tools) on the shared query module | T11 | T12 | todo | |
 | T13 | Alerts app backend: own subscriptions (target, rule, channel), webhook receiver, matching, alert feed | T11 | T13 | todo | REST + webhooks only |
 | T14 | Alerts app UI: subscriptions, alert feed, evidence view with track map; Slack channel | T13 | T14 | todo | |
