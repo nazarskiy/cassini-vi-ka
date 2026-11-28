@@ -68,7 +68,9 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        _app.state.shutdown = asyncio.Event()
         yield
+        _app.state.shutdown.set()
         await layer_client.aclose()
         await alerts_client.aclose()
 
@@ -126,10 +128,22 @@ def create_app(
         async def gen():
             try:
                 yield "retry: 3000\n\n"
+                shutdown = getattr(app.state, "shutdown", None) or asyncio.Event()
                 while True:
+                    get = asyncio.ensure_future(q.get())
+                    stop = asyncio.ensure_future(shutdown.wait())
                     try:
-                        name, data = await asyncio.wait_for(q.get(), KEEPALIVE_S)
-                    except TimeoutError:
+                        done, _ = await asyncio.wait({get, stop}, timeout=KEEPALIVE_S,
+                                                     return_when=asyncio.FIRST_COMPLETED)
+                    finally:
+                        for t in (get, stop):
+                            if not t.done():
+                                t.cancel()
+                    if get in done:
+                        name, data = get.result()
+                    elif stop in done:
+                        return
+                    else:
                         yield ": keepalive\n\n"
                         continue
                     yield f"event: {name}\ndata: {json.dumps(data, separators=(',', ':'))}\n\n"

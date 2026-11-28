@@ -21,8 +21,17 @@ export function siteState(site, kind, feeds, nowMs) {
   const st = site && site.status;
   if (!st) return site && site.status_error ? "unknown" : "no_baseline";
   if (st.events_24h > 0) return "alert";
+  if (kind === "ports" && Array.isArray(st.watchlisted_now) && st.watchlisted_now.length > 0) return "alert";
   if (kind !== "ports" && st.baseline_status === "no_baseline") return "no_baseline";
   return "ok";
+}
+
+const STATE_RANK = { alert: 0, down: 1, unknown: 2 };
+
+// items: [{kind, id, state}]. Alert first, then down, then unknown, then the rest; ties by id. Returns a new array, no cap.
+export function orderSites(items) {
+  const rank = (s) => (s in STATE_RANK ? STATE_RANK[s] : 3);
+  return [...(items || [])].sort((a, b) => rank(a.state) - rank(b.state) || String(a.id).localeCompare(String(b.id)));
 }
 
 export const STATE_LABEL = { ok: "OK", no_baseline: "No baseline", alert: "Alert", down: "Feed down", unknown: "Status unavailable" };

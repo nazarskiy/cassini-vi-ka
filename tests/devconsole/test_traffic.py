@@ -1,4 +1,5 @@
 import asyncio
+import pytest
 import json
 
 import httpx
@@ -172,3 +173,17 @@ async def test_traffic_stream_endpoint(live_console):
             break
         await asyncio.sleep(0.05)
     assert len(traffic._subscribers) == 0
+
+
+async def test_traffic_stream_ends_on_shutdown(live_console):
+    base, app, _traffic = live_console
+    shutdown = app.state.shutdown
+    async with httpx.AsyncClient(timeout=5) as client:
+        async with client.stream("GET", f"{base}/console/api/traffic/stream") as r:
+            it = r.aiter_lines()
+            assert await asyncio.wait_for(it.__anext__(), 3) == "retry: 3000"
+            # the event belongs to the server thread's loop; set it from there
+            shutdown._loop.call_soon_threadsafe(shutdown.set)
+            with pytest.raises(StopAsyncIteration):
+                while True:  # the blank line ending the first frame may still be pending
+                    await asyncio.wait_for(it.__anext__(), 2)

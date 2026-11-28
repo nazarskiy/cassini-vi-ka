@@ -1,4 +1,4 @@
-import { statusSummary, mergeSites, siteState, STATE_LABEL } from "./sites.js";
+import { statusSummary, mergeSites, siteState, orderSites, STATE_LABEL } from "./sites.js";
 import { registerTab, api, h, proxyUrl, sseConnect, getConfig, fmtTime, fmtNum, announce, poll } from "./core.js";
 
 const EXAMPLES = ["events at EKCH last 24h", "events at EBBR last 24h", "events last 24h"];
@@ -57,7 +57,7 @@ registerTab({
     const stopPoll = poll(refresh, 30000, { immediate: true });
 
     // monitoring summary (read-only, no status codes shown to customers)
-    const monText = h("p", { "aria-live": "polite", text: "Loading monitoring status..." }), monChips = h("div", { class: "chips" }), monWatch = h("div", { class: "stack" });
+    const monText = h("p", { "aria-live": "polite", text: "Loading monitoring status..." }), monChips = h("div", { class: "stack" }), monWatch = h("div", { class: "stack" });
     const monLink = h("a", { href: "#", target: "_blank", rel: "noopener", text: "Open the monitoring board" });
     getConfig().then((c) => { monLink.href = String(c.alerts_url || "").replace(/\/+$/, "") + "/#monitoring"; }).catch(() => { monLink.hidden = true; });
     const monitor = async () => {
@@ -69,10 +69,13 @@ registerTab({
       const now = Date.now(), sum = statusSummary(st.data, now);
       monText.textContent = sum.text;
       const m = mergeSites(af.ok && Array.isArray(af.data) ? af.data : [], pt.ok && Array.isArray(pt.data) ? pt.data : [], st.data);
-      const chips = [...m.airfields.map((s) => ["airfields", s.icao, s]), ...m.ports.map((s) => ["ports", s.locode, s])].slice(0, 8).map(([k, id, s]) => {
-        const state = siteState(s, k, st.data.feeds, now);
-        return h("span", { class: "chip" }, h("span", { class: "site-dot " + state }), `${id} ${STATE_LABEL[state].toLowerCase()}`);
-      });
+      const group = (label, kind, sites, idKey) => {
+        if (!sites.length) return null;
+        const items = orderSites(sites.map((s) => ({ kind, id: s[idKey], state: siteState(s, kind, st.data.feeds, now) })));
+        return h("div", { class: "stack" }, h("div", { class: "muted small", text: `${label} (${items.length})` }),
+          h("div", { class: "chips" }, items.map((it) => h("span", { class: "chip" }, h("span", { class: "site-dot " + it.state }), `${it.id} ${STATE_LABEL[it.state].toLowerCase()}`))));
+      };
+      const chips = [group("Airfields", "airfields", m.airfields, "icao"), group("Ports", "ports", m.ports, "locode")].filter(Boolean);
       monChips.replaceChildren(...chips);
       monWatch.replaceChildren(...sum.watchlisted.map((w) => h("div", { class: "notice bad", text: `${w.name} at ${w.locode}${w.risk ? ` (${w.risk})` : ""}` })));
     };

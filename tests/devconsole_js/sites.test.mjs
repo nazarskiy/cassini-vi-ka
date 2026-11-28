@@ -82,7 +82,7 @@ test("statusSummary", () => {
     ],
   };
   const s = statusSummary(status, NOW);
-  assert.equal(s.text, "7 airfields (5 ok, 1 no baseline, 1 alert) · 4 ports · 12 vessels in view · 1 watchlisted now");
+  assert.equal(s.text, "7 airfields (5 ok, 1 no baseline, 1 alert) · 4 ports (3 ok, 1 alert) · 12 vessels in view · 1 watchlisted now");
   assert.deepEqual(s.airfields, { total: 7, ok: 5, noBaseline: 1, alert: 1, down: 0, unknown: 0 });
   assert.equal(s.vessels_now, 12);
   assert.deepEqual(s.watchlisted, [{ locode: "FIHEL", name: "X", risk: "sanction" }]);
@@ -99,4 +99,23 @@ test("filterToQuery maritime fields", () => {
   assert.deepEqual(q.domain, ["maritime"]);
   assert.deepEqual(q.imo, ["9074729"]);
   assert.deepEqual(q.mmsi, []);
+});
+
+test("siteState port with watchlisted_now and events_24h 0 is alert", async () => {
+  const { siteState: ss } = await import("../../src/devconsole/static/js/sites.js");
+  const port = (w) => ({ status: { events_24h: 0, watchlisted_now: w } });
+  assert.equal(ss(port([{ mmsi: "273000000" }]), "ports", feeds(), NOW), "alert");
+  assert.equal(ss(port([]), "ports", feeds(), NOW), "ok");
+  assert.equal(ss(port(null), "ports", feeds(), NOW), "ok");
+  assert.equal(ss(port([{ mmsi: "1" }]), "ports", feeds({}, { last_error: "x", last_ok_at: null }), NOW), "down");
+  assert.equal(ss({ status: { events_24h: 0, watchlisted_now: [{}], baseline_status: "ok" } }, "airfields", feeds(), NOW), "ok");
+});
+
+test("orderSites: alert, down, unknown, rest; ties by id; no cap", async () => {
+  const { orderSites } = await import("../../src/devconsole/static/js/sites.js");
+  const items = [{ id: "B", state: "ok" }, { id: "C", state: "down" }, { id: "A", state: "ok" }, { id: "Z", state: "alert" }, { id: "Y", state: "unknown" }, { id: "X", state: "alert" }];
+  assert.deepEqual(orderSites(items).map((i) => i.id), ["X", "Z", "C", "Y", "A", "B"]);
+  const many = Array.from({ length: 20 }, (_, i) => ({ id: "S" + String(i).padStart(2, "0"), state: "ok" }));
+  assert.equal(orderSites(many).length, 20);
+  assert.deepEqual(orderSites(null), []);
 });
