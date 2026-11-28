@@ -16,8 +16,9 @@ No `.env` is needed; everything is passed as env vars. Optional, for Sentinel-2 
 ## 1. T1: layer with live ADS-B runner + MCP
 ```bash
 SECLAYER_DATA_DIR=$S/layer SECLAYER_API_KEY=demo-key \
-  .venv/bin/python -m seclayer.live_runner --airfield LKPR --port 8210
+  .venv/bin/python -m seclayer.live_runner --airfield LKPR --port 8210 --no-ais
 ```
+(`--airfield` only seeds the site registry now; it no longer restricts polling. The registry also holds the seed airfields and ports, so all of them are polled. `--no-ais` keeps this section aircraft-only; see "Live sites demo" for AIS.)
 Presenter should see (polls every default interval, adsb.fi primary, adsb.lol fallback):
 ```
 StreamableHTTP session manager started
@@ -31,7 +32,7 @@ Health (T3):
 curl -s -H 'X-API-Key: demo-key' 127.0.0.1:8210/v1/health
 # {"status":"ok","last_ingest_at":"2026-11-28T10:13:06.442377Z","events_total":0}
 ```
-`last_ingest_at` advancing proves the live feed is flowing. Omit `--airfield` to poll every monitored airfield.
+`last_ingest_at` advancing proves the live feed is flowing. Every airfield in the site registry is polled. To restrict to LKPR, `DELETE /v1/airfields/<ICAO>` for the others (see "Live sites demo"). Output from this run was captured when `--airfield` still restricted polling.
 
 ## 2. T2: alerts app
 ```bash
@@ -40,10 +41,10 @@ ALERTS_PUBLIC_URL=http://127.0.0.1:8211 ALERTS_PORT=8211 ALERTS_DATA_DIR=$S/aler
 ALERTS_BACKFILL_INTERVAL_S=10 \
   .venv/bin/python -m alertsapp
 ```
-It registers its own webhook subscription with the layer and seeds 3 demo rules (EKCH disruptions, any watchlist flight, XX-SYN01). Check (T3):
+It registers its own webhook subscription with the layer and seeds 5 demo rules (EKCH disruptions, any watchlist flight, XX-SYN01, watchlist vessel at any port, Helsinki port activity). Check (T3):
 ```bash
 curl -s 127.0.0.1:8211/api/status
-# {"layer_connected":true,"subscription_id":"sub_01M8...","last_webhook_at":null,"last_backfill_at":"...","rules_total":3,"alerts_new":0,"slack_configured":false}
+# {"layer_connected":true,"subscription_id":"sub_01M8...","last_webhook_at":null,"last_backfill_at":"...","rules_total":5,"alerts_new":0,"slack_configured":false}
 ```
 UI: open http://127.0.0.1:8211/ (HTTP 200 text/html verified by curl; not visually checked in a browser by this task).
 
@@ -51,7 +52,7 @@ UI: open http://127.0.0.1:8211/ (HTTP 200 text/html verified by curl; not visual
 **Preferred (real webhook path, T07b).** Start T1 with the in-process synthetic replay, then start T2 (the alerts app must be up and subscribed before the delay ends):
 ```bash
 SECLAYER_DATA_DIR=$S/layer SECLAYER_API_KEY=demo-key \
-  .venv/bin/python -m seclayer.live_runner --airfield LKPR --port 8210 \
+  .venv/bin/python -m seclayer.live_runner --airfield LKPR --port 8210 --no-ais \
   --demo-replay XX-SYN01 --demo-replay-delay-s 60 [--demo-replay-every-s 120]
 # WARNING DEMO REPLAY ENABLED: synthetic watchlist_flight event for XX-SYN01 (SYNTHETIC, not a real detection) after 60 s, once
 # WARNING demo replay: SYNTHETIC event(s) emitted=1 dispatched=1
@@ -139,7 +140,7 @@ A separate customer process (`scripts/demo_a2a_customer.py`) talks to the layer 
 T1, layer (replay after 20 s, then every 45 s):
 ```bash
 SECLAYER_DATA_DIR=$S/layer SECLAYER_API_KEY=demo-key \
-  .venv/bin/python -m seclayer.live_runner --airfield LKPR --port 8210 \
+  .venv/bin/python -m seclayer.live_runner --airfield LKPR --port 8210 --no-ais \
   --demo-replay XX-SYN01 --demo-replay-delay-s 20 --demo-replay-every-s 45
 ```
 Card check (public, no key; header `X-API-Key` is needed for `/a2a`):
@@ -190,6 +191,8 @@ Known limits: tasks, watches and push configs live in memory in the layer proces
 
 ## Maritime live loop and vessel demo (T24a)
 
+(Ports 8000/8100 below are the code defaults; the earlier sections use 8210/8211.)
+
 The layer process now runs AIS ingest (Digitraffic Marine) and the `watchlist_vessel` detector in its own thread `seclayer-ais`, next to the aircraft runner. Events go through the same store and dispatcher, so webhooks and A2A watches see them.
 
 ```bash
@@ -203,3 +206,84 @@ SECLAYER_API_KEY=demo-key uv run python -m seclayer.live_runner --demo-replay-ve
 - Needs `data/vessel_watchlist.parquet` (`python -m seclayer.watchlist.vessels`). It is re-read when its mtime changes; if missing the log shows one `vessel watchlist missing` error and ingest continues.
 - Expected log lines: `DEMO REPLAY ENABLED: synthetic watchlist_vessel event for FIHEL ...`, then every 60 s `vessel detection: ports=8 candidates=0 inserted=0 suppressed=0 in 0.4 s`, and `demo replay: SYNTHETIC vessel event(s) emitted=1 dispatched=1 port=FIHEL`.
 - Shutdown: SIGINT stops both threads; an in-flight HTTP request can delay it up to the request timeout.
+
+## Live sites demo (T26): add airports and ports at runtime
+Business beat: "monitor any EU airport or port in real time; sites are added and removed while the layer runs". Verified end to end on 28 Nov 2026 (real Digitraffic AIS + adsb.fi). Needs network. Ports: layer 8210, alerts 8211, console 8300.
+
+**Prerequisites.** `data/vessel_watchlist.parquet` exists (rebuild: `.venv/bin/python -m seclayer.watchlist.vessels`; 5,795 rows / 5,772 entities, OpenSanctions maritime). Without it the layer logs one `vessel watchlist missing` error and no real vessel event can fire; use the synthetic replay below. Use the real `./data` dir for this demo (a scratch dir has no vessel watchlist).
+```bash
+export K=demo-key L=http://127.0.0.1:8210 H="X-API-Key: demo-key"
+```
+
+**1. T1: layer with AIS and both synthetic replays**
+```bash
+SECLAYER_DATA_DIR=./data SECLAYER_API_KEY=$K \
+  .venv/bin/python -m seclayer.live_runner --port 8210 \
+  --demo-replay-vessel FIHEL --demo-replay-delay-s 90 --demo-replay-every-s 300
+```
+Drop `--demo-replay-vessel ...` if you want only real detections. Do not run `python -m seclayer.ingest.ais` on the same data dir (single writer); if you do, start the layer with `--no-ais`. Expected log: `vessel detection: ports=8 candidates=... inserted=...` every 60 s, `live poll <ICAO> succeeded provider=adsb.fi` per airfield. `airport disruption skipped <ICAO>: no_baseline` is expected for airfields without history.
+
+**2. T2: alerts app** (as section 2; it seeds 5 rules incl. "Watchlist vessel at any monitored port" and "Helsinki port activity")
+```bash
+ALERTS_LAYER_URL=$L ALERTS_LAYER_API_KEY=$K ALERTS_PUBLIC_URL=http://127.0.0.1:8211 ALERTS_PORT=8211 \
+  ALERTS_DATA_DIR=/tmp/alerts-live .venv/bin/python -m alertsapp
+```
+Start it before the replay delay ends. If an old `ALERTS_DATA_DIR` exists, seeding tops up missing rules (idempotent).
+
+**3. T3: console (optional, shows traffic)**
+```bash
+CONSOLE_LAYER_URL=$L CONSOLE_LAYER_API_KEY=$K CONSOLE_ALERTS_URL=http://127.0.0.1:8211 \
+  CONSOLE_PUBLIC_URL=http://127.0.0.1:8300 CONSOLE_LAYER_DATA_DIR=./data \
+  CONSOLE_PORT=8300 .venv/bin/python -m devconsole
+```
+Open http://127.0.0.1:8300/ (Sites tab) and/or http://127.0.0.1:8211/ then the **Monitoring** tab (map + one row per site, add/remove).
+
+**4. Look at what is monitored (curl)**
+```bash
+curl -s -H "$H" $L/v1/status | python -m json.tool | head -60
+# feeds: adsb ok + digitraffic ok (last_error null); ports e.g. FIHEL vessels_now 46, EEMUG 52; airfields aircraft_now 3-69; baseline_status no_baseline for airfields without history
+curl -s -H "$H" $L/v1/ports | python -m json.tool | head -30        # 8 seed ports, radius_nm 12
+curl -s -H "$H" $L/v1/airfields | python -m json.tool | head -30
+curl -s -H "$H" "$L/v1/airfields/catalog?q=helsinki"             # 754 European large/medium airports (OurAirports)
+curl -s -H "$H" "$L/v1/ports/catalog?country=FI&limit=20"          # 17 ports in Digitraffic coverage
+```
+
+**5. Add an airport at runtime (EFHK, Helsinki-Vantaa)**: Monitoring board > add airfield > search "EFHK" > Add. Or:
+```bash
+curl -s -X POST -H "$H" -H 'Content-Type: application/json' $L/v1/airfields -d '{"icao":"EFHK"}'
+# 201 {"icao":"EFHK",...,"source":"catalog","radius_nm":40.0}
+```
+Within one poll cycle (about a minute) `/v1/status` lists EFHK with `aircraft_now` > 0 (adsb.fi). Say plainly: `baseline_status` is `no_baseline` (no history for new airfields), so there will be no disruption event for it; the board shows traffic only. Cap: 25 airfields, 50 ports (422 `site_cap_reached`); duplicate returns 409; unknown ICAO without name+point returns 404.
+
+**6. Add the "Gulf of Finland approaches" zone (the live beat, about 1 minute to alert)**
+Why: 12 nm port zones had 0 listed vessels at snapshot time; a 30 nm approach zone had 18 listed tankers across the 17 ports. Approach zones matter. On the board: add port > custom > locode `XXGOF`, name "Gulf of Finland approaches", lat 59.95, lon 25.6, radius 30 nm. Or:
+```bash
+curl -s -X POST -H "$H" -H 'Content-Type: application/json' $L/v1/ports \
+  -d '{"locode":"XXGOF","name":"Gulf of Finland approaches","point":[25.6,59.95],"radius_nm":30}'
+# 201 {"locode":"XXGOF",...,"source":"custom","radius_nm":30.0}   (point is [lon, lat])
+```
+Expected (observed 28 Nov): within about 1 minute (next 60 s AIS detection cycle), real `watchlist_vessel` events for sanctioned tankers GELIOS (MMSI 273124520, IMO 9308950), KHRIZOLIT (273125430, IMO 9346720) and NERO (574005510, IMO 9374868), delivered as signed webhooks; the alerts app rule "Watchlist vessel at any monitored port" creates alerts (UI feed, vessel/port subject, track evidence with sha256). Which vessels appear depends on who is in the zone at that moment; the three above are what we saw.
+```bash
+curl -s 127.0.0.1:8211/api/status                                          # last_webhook_at set
+curl -s -H "$H" "$L/v1/events?type=watchlist_vessel&port=XXGOF&limit=5" | python -m json.tool | head -60
+```
+**Fallback if no real vessel is in the zone** (or AIS is down): the synthetic replay from step 1 fires `SEC-DEMO` (MMSI 999000001) at FIHEL after `--demo-replay-delay-s` and every `--demo-replay-every-s`. Summary starts `SYNTHETIC:`; say so out loud. It needs no AIS and no vessel watchlist file.
+
+**7. Agents: MCP and A2A**
+```bash
+.venv/bin/python scripts/demo_mcp_check.py $L/mcp $K   # lists tools; get_status is the 6th tool
+H2='-H X-API-Key:demo-key -H A2A-Version:1.0 -H Content-Type:application/json'
+curl -s $H2 $L/a2a -d '{"jsonrpc":"2.0","id":"s1","method":"SendMessage","params":{"message":{"messageId":"s1","role":"ROLE_USER","parts":[{"text":"status"}]}}}'
+curl -s $H2 $L/a2a -d '{"jsonrpc":"2.0","id":"s2","method":"SendMessage","params":{"message":{"messageId":"s2","role":"ROLE_USER","parts":[{"text":"events at port FIHEL last 24h"}]}}}'
+# watch a vessel: parts text "watch mmsi 273124520" with SendStreamingMessage (as in the A2A section)
+```
+`demo_mcp_check.py` only calls `query_events` and `explain_event` (it fails on an empty store; run after an event exists); to call `get_status` use the console MCP tab, or any MCP client with tool `get_status` (no arguments).
+
+**8. Cleanup** (events and data are kept; polling stops on the next cycle)
+```bash
+curl -s -X DELETE -H "$H" -o /dev/null -w "%{http_code}\n" $L/v1/ports/XXGOF        # 204
+curl -s -X DELETE -H "$H" -o /dev/null -w "%{http_code}\n" $L/v1/airfields/EFHK     # 204
+```
+Sites live in `data/sites.json`; to reset to the seed set, stop the layer and delete that file (it is re-seeded on start). Ctrl-C T1/T2/T3.
+
+**Limits to state:** AIS only where Digitraffic covers (Finland, Estonia, Åland, Stockholm area); no AIS history, so ports have no baseline; dark or spoofed AIS is not detected; a runtime-added airfield shows `no_baseline`; OpenSanctions maritime is CC BY-NC.

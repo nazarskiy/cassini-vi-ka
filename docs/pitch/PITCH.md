@@ -44,7 +44,7 @@ In autumn 2025, drones and balloons shut airports in Copenhagen, Oslo, Munich, B
 
 ## 4. What we built
 
-Only items marked done in CLAUDE.md §5 (T00-T14). 500 tests pass, 3 skipped (28 Nov).
+Only items marked done in CLAUDE.md §5. 1011 tests pass, 5 skipped, plus 46 JS tests (28 Nov, after the live-sites and maritime work, section 12).
 
 **The layer**
 - Detector `airport_disruption`: compares each hour at an airport with the same hour on previous same weekdays (default 2 weeks, 14-day window; T05). Looks at movements (drop), holds, diversions, go-arounds (spikes). Only hours with complete data can raise an event, so "no data" is not read as "closed" (T05).
@@ -134,8 +134,8 @@ Rules from T06 to repeat: metrics are descriptive on a small, selected set, not 
 ### 6.2 System metrics (verified)
 | Metric | Value |
 |---|---|
-| Automated tests | 500 pass, 3 skipped (full suite, 28 Nov) |
-| Tasks done | T00-T14 |
+| Automated tests | 1011 pass, 5 skipped (Python) + 46 JS tests (28 Nov) |
+| Tasks done | T00-T17 and the live-sites / maritime tasks (section 12) |
 | Event schema | v0, approved 27 Nov; H3 res 7; score and confidence separate |
 | MCP tools | 5, read-only (RB §4 lists them) |
 | Webhooks | HMAC-SHA256 signature, 3 retries (4 attempts); bad signature returns 401 (RB §3); smoke test: 500 then 200 |
@@ -241,3 +241,51 @@ Still open:
 - Whether the final demo machine has a warmed-up baseline for the live airfield (otherwise `no_baseline`, no live event).
 - Not verified: the UI in a browser, Slack, a real non-synthetic layer-to-alerts webhook.
 - Team fit table (section 9) is empty.
+
+---
+
+## 12. Live sites and the maritime domain (new, 28 Nov)
+
+**Business ask:** "monitor different ports and airports in real time." The monitored set is a runtime setting, not a deployment: a site registry (`data/sites.json`) is edited through REST and picked up on the next poll cycle, no restart.
+
+### 12.1 The story
+- **Why ports.** Shadow-fleet and sanctioned tankers move through the Gulf of Finland, next to Baltic undersea cables, pipelines and ports. An analyst wants to know when a listed vessel enters a zone they care about, with evidence, not to stare at a ship map.
+- **Same layer, new domain.** Events now have `domain` air or maritime and a new type `watchlist_vessel`. They use the same store, the same evidence discipline (track GeoJSON + sha256, watchlist hit), the same REST, signed webhooks, MCP and A2A. The alerts app got port and vessel targets and a Monitoring board using only the public API. This is the platform claim made concrete: a second domain without a second product.
+- **Any EU airport or port, at runtime.** Airfield catalog: 754 European large and medium airports (OurAirports, public domain). Port catalog: 17 ports inside AIS coverage (Finland, Estonia, Åland, Stockholm), 8 seeded. Custom zones with any point and radius. Caps: 25 airfields, 50 ports.
+- **Status for people and agents.** `GET /v1/status`, MCP `get_status`, A2A "status": feed health, vessels and aircraft now, baseline status, listed vessels in zone.
+
+### 12.2 Metrics (verified 28 Nov)
+| Metric | Value |
+|---|---|
+| Live AIS | Digitraffic Marine (Fintraffic, CC BY 4.0), about 1,080 vessels per snapshot |
+| Vessel watchlist | OpenSanctions maritime (CC BY-NC 4.0): 5,795 rows, 5,772 entities (4,876 sanction, 896 shadow fleet) |
+| Port zones at 12 nm | 0 listed vessels inside any port at snapshot time |
+| Same ports at 30 nm "approaches" | 18 listed tankers inside across the 17 ports |
+| End-to-end run | custom zone XXGOF (59.95 N, 25.6 E, 30 nm) added from the board: real alerts within about 1 minute for sanctioned tankers GELIOS (MMSI 273124520, IMO 9308950), KHRIZOLIT (273125430, IMO 9346720), NERO (574005510, IMO 9374868), delivered as signed webhooks to the alerts app |
+| Runtime airfield add | EFHK via POST: polled on the next cycle (adsb.fi); status showed 3-69 aircraft per airfield and e.g. 46 vessels at FIHEL, 52 at EEMUG; detector reports `no_baseline` for the new airfield |
+| Synthetic fallback | `--demo-replay-vessel FIHEL` emits a labelled SYNTHETIC SEC-DEMO vessel event through the real webhook path |
+
+Read this honestly: the zone in the end-to-end run was chosen by us after the 12 nm result, and the three alerts are what was in the zone that minute. It shows the pipeline works on real data, not a detection rate.
+
+### 12.3 Live demo beat (about 60-90 s; commands: RUNBOOK "Live sites demo")
+1. Open the Monitoring board: airports and ports on a map, live counts from `/v1/status`.
+2. Add EFHK from the airfield catalog: traffic appears on the next cycle. Say: no history yet, so `no_baseline`, no disruption verdict.
+3. Add the custom zone "Gulf of Finland approaches" (30 nm). Say: 12 nm port zones had zero hits, approaches matter.
+4. About a minute later a real alert appears for a sanctioned tanker; open the evidence (track and watchlist hit, sha256).
+5. Ask an agent the same thing: A2A or MCP `status`, then `events at port XXGOF last 24h`.
+6. Fallback if no real vessel is in the zone: the synthetic SEC-DEMO replay; say it is synthetic.
+
+### 12.4 Honest limits (maritime and sites)
+- AIS only where Digitraffic covers: Finland, Estonia, Åland, Stockholm area. Not all of Europe, and no open-sea coverage elsewhere.
+- AIS can be spoofed or switched off; dark vessels are not detected. We see vessels that choose to broadcast.
+- No AIS history, so no port baseline; `port_disruption` is reserved, not built. Maritime detection is a watchlist match, not an anomaly score.
+- New airfields have `no_baseline` until history builds, so no `airport_disruption` events there.
+- Zone size decides the result: 12 nm gave 0 hits, 30 nm gave 18. A zone is an analyst's choice, not ground truth.
+- A watchlist hit means the listed vessel's position is inside the zone, not that it did anything wrong there. Matches use MMSI and IMO; MMSIs get reused (confidence reflects this).
+- OpenSanctions maritime is CC BY-NC 4.0: commercial use needs a commercial data licence. adsb.fi live feed is non-commercial too. Digitraffic is CC BY 4.0 (attribution).
+- Caps: 25 airfields (adsb.fi allows about 1 request per second), 50 ports. The site registry has one writer, the layer process.
+
+### 12.5 Extra Q&A
+**Is the tanker alert real?** Yes for the end-to-end run: real AIS positions matched to real OpenSanctions entries, through real signed webhooks. The fallback replay (SEC-DEMO, MMSI 999000001) is synthetic and labelled.
+**Can I watch the Baltic / my port?** Inside Digitraffic coverage, add a port or custom zone in seconds. Outside it, no AIS feed; a commercial AIS licence would be the next step.
+**Why did you pick 30 nm?** 12 nm port zones matched no listed vessel at snapshot time; ships wait and transit in the approaches. We report both numbers.

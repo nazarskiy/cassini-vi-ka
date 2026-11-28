@@ -24,6 +24,27 @@ On top of it, build a **watchlist-alerts app** that uses only the layer's public
 **Judging:** a third of the score is team fit; business value and the pitch also count. Show a concrete user, real metrics and honest limits.
 
 ## 3. Current state (update after every task)
+- **28 Nov, 15:50** (live sites: airports + seaports, T18–T26; business ask "monitor different ports and airports in real time"):
+  - Contract §4.5 approved and implemented. The layer now has:
+    - a runtime site registry (`data/sites.json`; 7 seed airfields, 8 seed ports; catalogs of 754 EU airfields and 17 ports);
+    - REST CRUD for airfields and ports, plus `GET /v1/status`, MCP `get_status` and the A2A `status` skill;
+    - schema v1 (`maritime`, `watchlist_vessel`, vessel subject fields);
+    - live AIS from Digitraffic, running as a thread in the layer process;
+    - a vessel watchlist from OpenSanctions maritime (5,795 rows);
+    - the `watchlist_vessel` detector.
+  - The alerts app has a Live monitoring board (Leaflet/OSM, add/remove sites, live status) and port/vessel rule targets. The dev console has a Sites tab.
+  - **E2E in headless Chromium (Playwright Chromium installed in the user cache), all 8 checks passed:**
+    - Board: 0 JS errors; tiles loaded; 7 + 8 sites shown; adsb and digitraffic feeds ok.
+    - EFHK added from the catalog and the custom zone XXGOF (Gulf of Finland approaches, 30 nm) added through the UI. About 1 min later, **real** alerts for sanctioned tankers GELIOS, KHRIZOLIT and NERO arrived as signed webhooks.
+    - Synthetic SEC-DEMO and XX-SYN01 alerts arrived as well.
+    - The "Open alerts" site filter works.
+    - All console tabs: 0 JS errors.
+    - `/v1/status`, MCP and A2A all answered.
+    - Screenshots are in the session scratchpad.
+  - Real AIS snapshot: 12 nm port zones gave 0 listed vessels inside; 30 nm approach zones gave 18.
+  - Suite: 1011 passed, 5 skipped; JS: 46 passed.
+  - Orchestrator fix: the vessel event's `subject.flag` now falls back to any match's flag. GELIOS's primary match, "Seasons I", has no flag.
+  - Open: the T27 polish (in progress): sticky map; one feed row per event (two seed rules currently duplicate it); port "alert" state when `watchlisted_now`; the console SIGINT hang and `--port`.
 - **28 Nov, 13:45** (dev console, T17):
   - New process `python -m devconsole` (port 8300; env `CONSOLE_LAYER_URL`, `CONSOLE_LAYER_API_KEY`, `CONSOLE_ALERTS_URL`, `CONSOLE_PUBLIC_URL`, `CONSOLE_LAYER_DATA_DIR`). One page, Dev | Customer switch. Dev tabs: Overview, Events (+evidence map, sha256 check), Baselines, Airfields, Webhooks (test subscription + HMAC check), MCP, A2A (composer, stream, watch, push to console, tasks, timeline, raw JSON-RPC), Traffic (every proxied REST/MCP/A2A call + inbound pushes/webhooks, live), Data (read-only data dir). Customer: alert feed, ack, rules, "ask the layer".
   - Same-origin recording proxy (`/proxy/layer`, `/proxy/alerts`, path allowlist, key injection, secrets redacted). Changes nothing in `src/seclayer` or `src/alertsapp`. Limit: clients that call the layer directly are not recorded.
@@ -209,7 +230,8 @@ Approved 28 Nov.
 | T23 | `watchlist_vessel` detector + port status computation | T18, T19, T21, T22 | [T23](specs/T23-watchlist-vessel.md) | done | 32 tests (guard: 6 h visit gap + 24 h continuation horizon). Real AIS snapshot, 17 ports: 0 events at 12 nm, 18 real sanctioned/shadow tankers at 30 nm (approach zones, e.g. DOZOR at FIKTK, GELIOS/NERO at FISKV) |
 | T24 | Live runner maritime loop, vessel demo replay, `GET /v1/status`, MCP `get_status`, A2A text additions | T20, T23 | [T24](specs/T24-live-maritime-status.md) | done | T24a: AIS thread in the layer, `--no-ais`, `--demo-replay-vessel`, 19 tests. Live smoke: synthetic event webhooked; runtime zone XXGOF (30 nm) caught 3 real shadow-fleet tankers (GELIOS, NERO, KHRIZOLIT) → signed webhooks; SIGINT ~1 s. T24b: `/v1/status` (10 s cache), MCP + A2A `status`, `count_by`; smoke FIHEL 46 vessels |
 | T25 | Alerts app: port/vessel targets, maritime rendering, live monitoring board; dev console Sites | T19, T24 | [T25](specs/T25-monitoring-board.md) | done | T25a: board (Leaflet/OSM, canvas fallback), `/api/sites` proxy, seed top-up (5 rules), subscription filter re-sync incl. watchlist_vessel; 84 py + 8 JS tests. T25b: console Sites tab; 64 py + 38 JS tests. Suite 1011 passed. Headless browser check still open (no Chromium on this Mac) |
-| T26 | Runbook, pitch, state update for live sites | T25 | – | todo | |
+| T26 | Runbook, pitch, state update for live sites | T25 | – | done | RUNBOOK "Live sites demo" section + stale `--airfield`/rules_total lines fixed; PITCH §12 maritime story, metrics, demo beat, limits |
+| T27 | Demo polish: sticky board map, one feed row per event, port alert state on watchlisted_now, flag chip, branding; console SIGINT hang, `--port`, uncapped chips | T25 | [T27](specs/T27-demo-polish.md) | review | From the E2E run |
 
 ## 6. Repo map
 - [CLAUDE.md](CLAUDE.md): project context, Contract, current state, task board.
