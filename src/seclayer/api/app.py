@@ -20,6 +20,7 @@ from seclayer.webhooks import SubscriptionStore, WebhookDispatcher
 # Imported BEFORE include_router below: it adds its routes to `protected`,
 # and routes are copied when the router is included.
 import seclayer.api.routes_facilities  # noqa: F401
+import seclayer.api.routes_live  # noqa: F401
 import seclayer.api.routes_sites  # noqa: F401
 import seclayer.api.routes_status  # noqa: F401
 import seclayer.api.routes_subscriptions  # noqa: F401
