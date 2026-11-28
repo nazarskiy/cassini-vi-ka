@@ -10,7 +10,6 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
-from seclayer.airfields import MONITORED
 from seclayer.api.auth import require_api_key
 from seclayer.api.baseline_source import default_baseline_source
 from seclayer.api.params import (
@@ -23,7 +22,6 @@ from seclayer.api.params import (
     strict_query,
 )
 from seclayer.api.schemas import (
-    AirfieldOut,
     BaselinePoint,
     BaselineSeries,
     EventsPage,
@@ -38,6 +36,7 @@ from seclayer.evidence.store import (
 from seclayer.filters import EventFilter
 from seclayer.ingest.status import read_last_ingest_at
 from seclayer.models import Event, UtcDatetime, utcnow
+from seclayer.sites import lookup_airfield
 from seclayer.store import InvalidCursorError
 
 logger = logging.getLogger(__name__)
@@ -137,7 +136,7 @@ def get_evidence(request: Request, event_id: str, evidence_id: str) -> Response:
 def _baseline_series(state, airfield: str, metric: str, since: str | None, until: str | None) -> BaselineSeries:
     """Shared baseline validation and serialization for REST and MCP."""
     icao = airfield.strip().upper()
-    if icao not in MONITORED:
+    if lookup_airfield(icao) is None:
         raise ValueError(f"airfield_not_found: unknown airfield: {icao}")
     if not _METRIC_RE.fullmatch(metric):
         raise ValueError("invalid_metric: metric must match ^[a-z][a-z0-9_]{0,63}$")
@@ -196,13 +195,6 @@ def get_baselines(
         raise err(status, code, message or code) from None
     except ValidationError:
         raise err(422, "invalid_range", "expected ISO 8601 datetime with timezone") from None
-
-
-@protected.get("/airfields", response_model=list[AirfieldOut])
-def list_airfields() -> JSONResponse:
-    return json_response(
-        [AirfieldOut(icao=a.icao, name=a.name, point=(a.lon, a.lat), h3=a.h3) for a in MONITORED.values()]
-    )
 
 
 @public.get("/health", response_model=HealthOut)

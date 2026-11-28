@@ -1,5 +1,6 @@
 """Response and request models of the REST API."""
 
+import math
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -27,11 +28,80 @@ class BaselineSeries(BaseModel):
     series: list[BaselinePoint]  # ascending t
 
 
+SiteSource = Literal["seed", "catalog", "custom"]
+
+
 class AirfieldOut(BaseModel):
     icao: str
     name: str
     point: tuple[float, float]  # [lon, lat]
     h3: str
+    radius_nm: float
+    added_at: UtcDatetime
+    source: SiteSource
+
+
+class PortOut(BaseModel):
+    locode: str
+    name: str
+    point: tuple[float, float]  # [lon, lat]
+    h3: str
+    radius_nm: float
+    added_at: UtcDatetime
+    source: SiteSource
+
+
+class AirfieldCatalogOut(BaseModel):
+    icao: str
+    name: str
+    country: str
+    point: tuple[float, float]
+
+
+class PortCatalogOut(BaseModel):
+    locode: str
+    name: str
+    country: str
+    point: tuple[float, float]
+
+
+def _check_site_name(v: str | None) -> str | None:
+    if v is None:
+        return None
+    v = v.strip()
+    if not 1 <= len(v) <= 100:
+        raise ValueError("name must be 1..100 characters")
+    if any(ord(c) < 32 or ord(c) == 127 for c in v):
+        raise ValueError("name must not contain control characters")
+    return v
+
+
+def _check_site_point(v: tuple[float, float] | None) -> tuple[float, float] | None:
+    if v is None:
+        return None
+    lon, lat = v
+    if not (math.isfinite(lon) and math.isfinite(lat) and -180 <= lon <= 180 and -90 <= lat <= 90):
+        raise ValueError("point must be [lon, lat] within [-180,180] x [-90,90]")
+    return v
+
+
+class _SiteCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = None
+    point: tuple[float, float] | None = None
+    radius_nm: float | None = None  # range is checked once, in the registry
+
+    _name = field_validator("name")(_check_site_name)
+    _point = field_validator("point")(_check_site_point)
+
+
+class AirfieldCreate(_SiteCreate):
+    icao: str = Field(pattern=r"^[A-Za-z]{4}$")
+
+
+class PortCreate(_SiteCreate):
+    locode: str = Field(pattern=r"^[A-Za-z]{2}[A-Za-z0-9]{3}$")
 
 
 class HealthOut(BaseModel):

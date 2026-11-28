@@ -21,6 +21,8 @@ PROTECTED = [
     f"/v1/events/{new_event_id(datetime(2026, 11, 28, tzinfo=UTC))}/evidence/ev1",
     f"/v1/baselines?{BASELINE_Q}",
     "/v1/airfields",
+    "/v1/airfields/catalog",
+    "/v1/ports",
 ]
 
 
@@ -53,8 +55,9 @@ def test_fail_closed_without_key(tmp_path, build_app, caplog, key):
 def test_airfields_and_health(client, app, seed, settings, monkeypatch):
     items = client.get("/v1/airfields").json()
     assert [i["icao"] for i in items] == list(MONITORED) and len(items) == 7
-    assert items[0] == {"icao": "EKCH", "name": "Copenhagen Kastrup Airport",
-                        "point": [12.656, 55.6179], "h3": "871f05818ffffff"}
+    assert {k: items[0][k] for k in ("icao", "name", "point", "h3")} == {
+        "icao": "EKCH", "name": "Copenhagen Kastrup Airport", "point": [12.656, 55.6179], "h3": "871f05818ffffff"}
+    assert items[0]["radius_nm"] == 40.0 and items[0]["source"] == "seed" and items[0]["added_at"].endswith("Z")
 
     def health(last):
         monkeypatch.setattr("seclayer.api.routes.read_last_ingest_at", lambda d: last)

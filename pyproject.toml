@@ -32,7 +32,6 @@ packages = ["src/seclayer", "src/alertsapp", "src/devconsole"]
 "src/alertsapp/static/index.html" = "alertsapp/static/index.html"
 "src/alertsapp/static/styles.css" = "alertsapp/static/styles.css"
 "src/alertsapp/static/app.js" = "alertsapp/static/app.js"
-"src/devconsole/static" = "devconsole/static"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

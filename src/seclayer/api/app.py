@@ -12,11 +12,13 @@ from seclayer.api.baseline_source import BaselineSource
 from seclayer.api.routes import protected, public
 from seclayer.config import Settings, get_settings
 from seclayer.evidence.store import EvidenceStore
+from seclayer.sites import SiteRegistry
 from seclayer.store import EventStore
 from seclayer.webhooks import SubscriptionStore, WebhookDispatcher
 
 # Imported BEFORE include_router below: it adds its routes to `protected`,
 # and routes are copied when the router is included.
+import seclayer.api.routes_sites  # noqa: F401
 import seclayer.api.routes_subscriptions  # noqa: F401
 
 logger = logging.getLogger(__name__)
@@ -39,6 +41,7 @@ def create_app(
     *,
     baselines: BaselineSource | None = None,
     extensions: Sequence[Extension] = (),
+    site_registry: SiteRegistry | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     app = FastAPI(
@@ -51,6 +54,7 @@ def create_app(
     )
     app.state.settings = settings
     app.state.event_store = EventStore.from_settings(settings)
+    app.state.site_registry = site_registry if site_registry is not None else SiteRegistry.from_settings(settings)
     app.state.evidence_store = EvidenceStore.from_settings(settings)
     app.state.baselines = baselines
     app.state.lifespan_hooks = []

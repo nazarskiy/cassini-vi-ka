@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     a2a_public_url: str | None = None  # SECLAYER_A2A_PUBLIC_URL
     a2a_max_watches: Annotated[int, Field(ge=1, le=1000)] = 100  # SECLAYER_A2A_MAX_WATCHES
     a2a_watch_ttl_s: Annotated[float, Field(gt=0)] = 3600.0  # SECLAYER_A2A_WATCH_TTL_S
+    max_airfields: Annotated[int, Field(ge=1, le=100)] = 25  # SECLAYER_MAX_AIRFIELDS
+    max_ports: Annotated[int, Field(ge=1, le=500)] = 50  # SECLAYER_MAX_PORTS
 
     @field_validator("data_dir")
     @classmethod

@@ -215,3 +215,26 @@ async def test_request_header_forwards_even_when_alerts(make_app):
     await client.get("/proxy/alerts/api/status")
     e = traffic.list(limit=1)[0]
     assert e["upstream"] == "alerts" and e["channel"] == "rest" and e["key_injected"] is False
+
+
+@pytest.mark.parametrize(
+    "p", ["v1/airfields", "v1/airfields/catalog", "v1/airfields/EKCH", "v1/ports", "v1/ports/catalog", "v1/ports/FIHEL"]
+)
+def test_proxy_allows_site_paths(p):
+    from devconsole.proxy import path_allowed
+
+    assert path_allowed("layer", p)
+
+
+@pytest.mark.parametrize(
+    "method,path,body",
+    [("POST", "/proxy/layer/v1/airfields", b'{"icao":"EFHK"}'), ("DELETE", "/proxy/layer/v1/airfields/EFHK", b"")],
+)
+async def test_proxy_forwards_site_writes(make_app, method, path, body):
+    seen = []
+    _app, client, _t = make_app(lambda r: seen.append(r) or httpx.Response(201 if body else 204))
+    r = await client.request(method, path, content=body, headers={"Content-Type": "application/json"})
+    assert r.status_code in (201, 204)
+    assert seen[0].method == method and seen[0].content == body
+    assert seen[0].url.raw_path == path.removeprefix("/proxy/layer").encode()
+    assert seen[0].headers["x-api-key"] == "srv-key"
