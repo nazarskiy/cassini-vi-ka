@@ -1,0 +1,7 @@
+airfield,start,end,archive_covered_hours,baseline_eligible_hours,reason_counts,missing_slots,candidate_ids,false_alarm_ids,excluded_ground_truth_hours,excluded_selected_event_training_hours,excluded_control_baseline_sample_hours,inadequate_hours,status
+EBBR,2025-10-23T00:00:00Z,2025-10-24T00:00:00Z,24,16,"{""eligible"":16,""no_baseline"":7,""outage"":1}",[],[],[],0,0,0,8,insufficient_coverage
+EBLG,2025-10-23T00:00:00Z,2025-10-24T00:00:00Z,24,18,"{""eligible"":18,""no_baseline"":3,""outage"":3}",[],[],[],0,0,0,6,insufficient_coverage
+EDDM,2025-10-23T00:00:00Z,2025-10-24T00:00:00Z,24,17,"{""eligible"":17,""no_baseline"":6,""outage"":1}",[],[],[],0,0,0,7,insufficient_coverage
+EKCH,2025-10-23T00:00:00Z,2025-10-24T00:00:00Z,24,24,"{""eligible"":24}",[],[],[],0,0,0,0,evaluated
+ENGM,2025-10-23T00:00:00Z,2025-10-24T00:00:00Z,24,18,"{""control_unavailable"":6,""eligible"":18}",[],[],[],0,0,0,6,insufficient_coverage
+EYVI,2025-10-23T00:00:00Z,2025-10-24T00:00:00Z,24,3,"{""control_unavailable"":12,""eligible"":4,""outage"":8}",[],[],[],0,5,0,21,insufficient_coverage

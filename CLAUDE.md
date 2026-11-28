@@ -125,7 +125,7 @@ Approved 28 Nov.
 | T12 | MCP server (5 tools) on the shared query module | T11 | [T12](specs/T12-mcp-server.md) | done | Slashless streamable HTTP endpoint. Follow-up: Host allowlist via env (default off, API key still required); empty query returns a text block. |
 | T13 | Alerts app backend: own subscriptions (target, rule, channel), webhook receiver, matching, alert feed | T11 | [T13](specs/T13-alerts-backend.md) | done | Alerts and layer REST suite: 137 passed. Real replay verified one alert and the coverage evidence proxy. Orchestrator added `src/alertsapp` to the wheel package list. |
 | T14 | Alerts app UI: subscriptions, alert feed, evidence view with track map; Slack channel | T13 | [T14](specs/T14-alerts-ui.md) | done | Same-origin UI on the existing service. |
-| T15 | Demo script, pitch metrics, limits slide inputs | T06, T14 | – | in progress | T15a done: verified runbook + `scripts/demo_*.py`. T15b (pitch numbers, limits) pending the final backtest. |
+| T15 | Demo script, pitch metrics, limits slide inputs | T06, T14 | – | done | T15a: verified runbook + `scripts/demo_*.py`. T15b: `docs/pitch/PITCH_NUMBERS.md` + `docs/pitch/results/`. Rolling controls: EKCH 1 false alarm / 4 days (DST shift on 26 Oct, confirmed). LKPR baseline prepared for 28 Nov (2 weeks) and 29 Nov 09–17Z (1 week; 22 Nov not in archive); live rehearsal polled adsb.fi OK. Next: deck/pitch from PITCH_NUMBERS; optional DST fix (local-time baseline alignment). |
 
 ## 6. Repo map
 - [CLAUDE.md](CLAUDE.md): project context, Contract, current state, task board.
