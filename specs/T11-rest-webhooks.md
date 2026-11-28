@@ -1,5 +1,5 @@
 # T11 REST API + webhooks
-Status: approved
+Status: done
 Brief: The layer's FastAPI app (`seclayer.api.app:create_app`) serving the REST endpoints frozen in CLAUDE.md §4.3, plus webhook subscriptions and signed, retried delivery (`seclayer.webhooks`). The alerts app (T13) uses ONLY this API and these webhooks.
 
 ## Goal
@@ -703,3 +703,10 @@ T11a (implementer, 28 Nov):
 - Handler signatures put `request: Request` first (a parameter without default cannot follow `Query(...)` defaults).
 - `app.py` marks T11b edit points with `# T11b:` comments: import `routes_subscriptions` BEFORE `include_router(protected)` (routes are copied at include time), create `subscriptions`/`dispatcher` on `app.state`, call `dispatcher.close` after the hook `AsyncExitStack` in `_lifespan`.
 - Auth matrix also covers a non-ASCII key (sent as latin-1 bytes) -> 401, not a TypeError.
+
+T11b (implementer, 28 Nov):
+- Review Round 2 notes applied: `dispatch` after `close()` never starts a thread (`_stopping` is checked under the start lock, and `_closed` before scheduling); `close()` waits for the cancel-all coroutine before stopping the loop; the builtin `TimeoutError` (the `wait_for` deadline) is mapped to `error="deadline"`.
+- Other `httpx.TimeoutException`s (ConnectTimeout, ReadTimeout) are logged with their class name, as in the spec's error examples; only the hard deadline is `"deadline"`. `httpx.InvalidURL` and `OSError` are also treated as retryable failures.
+- Tests: 14 test functions as specified (6 + 8; 32 cases with parametrisation). `test_attempt_boundaries[deadline]` counts log records, not respx calls (respx does not record a cancelled request).
+- `tests/api/conftest.py` (T11a file): the `build_app` fixture now closes each app's dispatcher at teardown (it creates an event loop in `__init__`), so no unclosed-loop ResourceWarnings.
+- `SubscriptionStore._write` also calls `fchmod(0o600)` on the tmp file, because `os.open` mode does not change a stale tmp's permissions.

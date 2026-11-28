@@ -1,5 +1,6 @@
 """FastAPI app factory for the security event layer."""
 
+import asyncio
 import logging
 from collections.abc import Callable, Sequence
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
@@ -12,9 +13,11 @@ from seclayer.api.routes import protected, public
 from seclayer.config import Settings, get_settings
 from seclayer.evidence.store import EvidenceStore
 from seclayer.store import EventStore
+from seclayer.webhooks import SubscriptionStore, WebhookDispatcher
 
-# T11b: import seclayer.api.routes_subscriptions here, BEFORE include_router below
-# (it adds its routes to `protected`, and routes are copied when the router is included).
+# Imported BEFORE include_router below: it adds its routes to `protected`,
+# and routes are copied when the router is included.
+import seclayer.api.routes_subscriptions  # noqa: F401
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +31,7 @@ async def _lifespan(app: FastAPI):
         for hook in app.state.lifespan_hooks:
             await stack.enter_async_context(hook(app))
         yield
-    # T11b: await asyncio.to_thread(app.state.dispatcher.close, 5.0)
+    await asyncio.to_thread(app.state.dispatcher.close, 5.0)
 
 
 def create_app(
@@ -51,12 +54,11 @@ def create_app(
     app.state.evidence_store = EvidenceStore.from_settings(settings)
     app.state.baselines = baselines
     app.state.lifespan_hooks = []
-    # T11b: app.state.subscriptions = SubscriptionStore.from_settings(settings)
-    # T11b: app.state.dispatcher = WebhookDispatcher(app.state.subscriptions, settings.data_dir / "deliveries")
+    app.state.subscriptions = SubscriptionStore.from_settings(settings)
+    app.state.dispatcher = WebhookDispatcher(app.state.subscriptions, settings.data_dir / "deliveries")
 
     app.include_router(public)
     app.include_router(protected)
-    # T11b: nothing more to include if routes_subscriptions reuses `protected`
 
     for ext in extensions:  # extension hook: T12 mounts /mcp here
         ext(app)

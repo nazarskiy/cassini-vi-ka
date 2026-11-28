@@ -60,11 +60,16 @@ def settings(tmp_path) -> Settings:
 
 @pytest.fixture
 def build_app(settings, stub_baselines):
+    apps = []
+
     def _build(s: Settings | None = None, **kw):
         kw.setdefault("baselines", stub_baselines)
-        return create_app(s or settings, **kw)
+        apps.append(create_app(s or settings, **kw))
+        return apps[-1]
 
-    return _build
+    yield _build
+    for a in apps:  # release each dispatcher's event loop (idempotent if the lifespan already did)
+        a.state.dispatcher.close(0.1)
 
 
 @pytest.fixture

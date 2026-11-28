@@ -9,7 +9,12 @@ from seclayer.config import Settings
 def test_cli_defaults_overrides_and_bad_port(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "get_settings", lambda: Settings(_env_file=None, data_dir=tmp_path))
     runs = []
-    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: runs.append((app, kw)))
+
+    def fake_run(app, **kw):
+        runs.append((app, kw))
+        app.state.dispatcher.close(0.1)  # release the dispatcher's event loop
+
+    monkeypatch.setattr(uvicorn, "run", fake_run)
 
     assert cli.main([]) == 0
     app, kw = runs[-1]
