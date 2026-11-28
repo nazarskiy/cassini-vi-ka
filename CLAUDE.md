@@ -24,7 +24,12 @@ On top of it, build a **watchlist-alerts app** that uses only the layer's public
 **Judging:** a third of the score is team fit; business value and the pitch also count. Show a concrete user, real metrics and honest limits.
 
 ## 3. Current state (update after every task)
-- **28 Nov** (at most 3 agents run at once):
+- **28 Nov, 12:00** (second machine, fresh clone; at most 3 agents run at once):
+  - All of T00–T14 done; 496 tests pass. Review of the T07/T12/T14 commit found that the live runner crashed at startup (fixed). MCP Host check made configurable (`SECLAYER_MCP_ALLOWED_HOSTS`). The demo alert now goes through the real webhook path (`live_runner --demo-replay XX-SYN01`, T07b).
+  - Demo verified end to end on this machine: `docs/demo/RUNBOOK.md`.
+  - History is now in `data/` (core + all + control days). Backtest `--events all` (control 14–16 Oct): 2 hits / 3 evaluable (EKCH +30 min, EBBR 0 min; miss EYVI 30 Oct); 6 excluded for archive gaps (EDDM ×2, EYVI 25 Oct no data; ENGM, EBLG, EYVI 4 Oct insufficient coverage). The adsb.lol archive lacks whole days (30 Sep, 2 Oct, 14 Oct, 15 Oct). More control days (23 Oct, 30 Oct, 6 Nov) are being fetched. Next: T15b.
+  - CDSE verified again on this machine (EBBR chip, scene 7 Nov, 0.02% cloud, 64 h after the event).
+- **28 Nov, earlier** (first machine):
   - Contract fully approved (schema, REST, webhooks, MCP). Plan and task board approved.
   - No RTL-SDR: the live feed comes from public APIs.
   - T00–T06 and T08–T11 are implemented, along with the T13 alerts backend. Full suite verified with 474 passed and 2 optional real-data fixture skips.
@@ -111,16 +116,16 @@ Approved 28 Nov.
 | T03 | Live ADS-B ingest from public APIs (adsb.lol, airplanes.live) by point/radius → same schema | T01 | T03 | done | 61 tests; smoke run vs adsb.fi LKPR: 14 rows |
 | T04 | Track segmentation + manoeuvre features: holding, go-around, diversion per airfield | T02 | T04 | done | T04a+T04b. The current replay detected 3 airframes holding and 3 diversions in the 18:00 UTC hour at EKCH on 22 Sep. |
 | T05 | `airport_disruption` detector: hourly metrics, hour-of-week baseline, score/confidence, event emission | T04 | [T05](specs/T05-airport-disruption.md) | done | 21 detector tests passed. Copenhagen replay emitted one event at 19:00–22:00 UTC with 0 movements vs 43 expected at the peak hour. Orchestrator bound the REST baseline reader to the configured data directory. |
-| T06 | Backtest: CPH, MUC, BRU/LGG, VNO closures → events + metrics (hit rate, signed onset difference, false alarms/day) | T05 | [T06](specs/T06-backtest.md) | done | 12 tests passed. Core results in `/tmp/cassini-core-report`: 1 hit among 1 evaluable case and 2 excluded for missing data. |
-| T07 | Live runner: rolling-window detection on live feed → store → webhook dispatch | T03, T05, T09 | [T07](specs/T07-live-runner.md) | done | Separate live entry point with the existing service extensions. |
+| T06 | Backtest: CPH, MUC, BRU/LGG, VNO closures → events + metrics (hit rate, signed onset difference, false alarms/day) | T05 | [T06](specs/T06-backtest.md) | done | 12 tests passed. First run (first machine): 1/1 evaluable. Rerun on full data: see §3. |
+| T07 | Live runner: rolling-window detection on live feed → store → webhook dispatch | T03, T05, T09 | [T07](specs/T07-live-runner.md) | done | Orchestrator fix: `_stop` set before use (startup crash). T07b: `--demo-replay XX-SYN01` emits a labelled synthetic event inside the layer process, so the webhook fires; fast shutdown. |
 | T08 | OpenSanctions aircraft → watchlist table + `watchlist_flight` detector | T02 | T08 | done | real watchlist: 343 rows, 201 with icao24; synthetic replay XX-SYN01 + guard verified |
 | T09 | Evidence store: track GeoJSON + sha256, served files | T01 | T09 | done | 19 tests; golden sha256 reproduced |
 | T10 | Copernicus chips: Sentinel-2 (and S1) airfield chip at event time via CDSE → evidence | T09 | T10 | done | Phase 1 (S2 best chip); S1 + pairs = phase 2; smoke EKCH: 24 Sep scene, 5.5% cloud, cache hit on rerun |
 | T11 | REST API + webhooks (subscriptions, HMAC, retries) | T01, T09 | T11 | done | T11a REST + T11b webhooks (HMAC, 4 attempts); smoke: 500 then 200, HMAC verified |
-| T12 | MCP server (5 tools) on the shared query module | T11 | [T12](specs/T12-mcp-server.md) | done | Slashless streamable HTTP endpoint. |
+| T12 | MCP server (5 tools) on the shared query module | T11 | [T12](specs/T12-mcp-server.md) | done | Slashless streamable HTTP endpoint. Follow-up: Host allowlist via env (default off, API key still required); empty query returns a text block. |
 | T13 | Alerts app backend: own subscriptions (target, rule, channel), webhook receiver, matching, alert feed | T11 | [T13](specs/T13-alerts-backend.md) | done | Alerts and layer REST suite: 137 passed. Real replay verified one alert and the coverage evidence proxy. Orchestrator added `src/alertsapp` to the wheel package list. |
 | T14 | Alerts app UI: subscriptions, alert feed, evidence view with track map; Slack channel | T13 | [T14](specs/T14-alerts-ui.md) | done | Same-origin UI on the existing service. |
-| T15 | Demo script, pitch metrics, limits slide inputs | T06, T14 | – | todo | |
+| T15 | Demo script, pitch metrics, limits slide inputs | T06, T14 | – | in progress | T15a done: verified runbook + `scripts/demo_*.py`. T15b (pitch numbers, limits) pending the final backtest. |
 
 ## 6. Repo map
 - [CLAUDE.md](CLAUDE.md): project context, Contract, current state, task board.
