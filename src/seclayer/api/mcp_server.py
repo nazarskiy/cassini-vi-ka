@@ -5,14 +5,15 @@ from __future__ import annotations
 import hmac
 import json
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import FastAPI
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
-from mcp.types import ImageContent, TextContent
+from mcp.server.transport_security import TransportSecuritySettings
+from mcp.types import CallToolResult, ImageContent, TextContent
 
 from seclayer.api.routes import _baseline_series
 from seclayer.evidence.store import EvidenceIntegrityError, EvidenceNotFound, InvalidEvidenceUri, find_evidence
@@ -50,7 +51,10 @@ class _AuthenticatedASGI:
 
 def mount_mcp(app: FastAPI) -> None:
     """Attach the authenticated SDK Streamable HTTP app at exactly /mcp."""
-    mcp = FastMCP("seclayer", streamable_http_path="/mcp", stateless_http=True, json_response=True)
+    hosts = app.state.settings.mcp_allowed_hosts
+    security = TransportSecuritySettings(enable_dns_rebinding_protection=bool(hosts), allowed_hosts=list(hosts or []))
+    mcp = FastMCP("seclayer", streamable_http_path="/mcp", stateless_http=True, json_response=True,
+                  transport_security=security)
 
     @mcp.tool()
     async def query_events(
@@ -60,7 +64,7 @@ def mount_mcp(app: FastAPI) -> None:
         since: str | None = None, until: str | None = None,
         min_score: float | None = None, min_confidence: float | None = None,
         limit: int = MCP_DEFAULT_LIMIT,
-    ) -> list[dict]:
+    ) -> Annotated[CallToolResult, list[dict]]:
         """Query events with the shared event filters."""
         if not 1 <= limit <= MCP_MAX_LIMIT:
             raise _tool_error("invalid_limit", "limit must be in 1..100")
@@ -70,9 +74,14 @@ def mount_mcp(app: FastAPI) -> None:
         except (ValueError, TypeError) as exc:
             raise _tool_error("invalid_filter", str(exc).splitlines()[0]) from None
         page = app.state.event_store.query(flt, limit=limit, cursor=None)
-        return [{"id": e.id, "type": e.type.value, "time": {"start": e.time.model_dump(mode="json")["start"]},
+        rows = [{"id": e.id, "type": e.type.value, "time": {"start": e.time.model_dump(mode="json")["start"]},
                  "subject": e.subject.model_dump(mode="json"), "score": e.score,
                  "confidence": e.confidence, "summary": e.summary} for e in page.items]
+        if not rows:
+            return CallToolResult(content=[TextContent(type="text", text="no events match the filter")],
+                                  structuredContent={"result": []})
+        return CallToolResult(content=[TextContent(type="text", text=json.dumps(r, separators=(",", ":"))) for r in rows],
+                              structuredContent={"result": rows})
 
     @mcp.tool()
     async def get_event(id: str) -> dict:

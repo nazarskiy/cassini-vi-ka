@@ -71,9 +71,9 @@ class LiveRunner:
         self.providers = list(providers) if providers is not None else build_providers(ingest_settings)
         if not self.providers:
             raise ValueError("at least one provider is required")
+        self._stop = threading.Event()
         self.clock = clock or SystemClock(self._stop)
         self.process_run_id = f"live-{uuid.uuid4().hex}"
-        self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._poller: LivePoller | None = None
         self._app = None
@@ -115,10 +115,8 @@ class LiveRunner:
                 if self._stop.is_set():
                     break
                 poller.clock.sleep(max(0.0, self.interval_s - (poller.clock.monotonic() - cycle_started)))
-            # Final checked flush, then decide once more only when the scan can see durable input.
+            # Stop requested: flush buffered rows only; skip the final detection so shutdown stays fast.
             poller.flush()
-            if poller.last_flush_ok and poller.pending_rows == 0:
-                self._detect(poller.clock.now())
         except Exception:
             log.exception("live runner worker failed")
         finally:

@@ -100,3 +100,52 @@ def test_mcp_returns_verified_evidence(app, settings, seed):
                     corrupt = await session.call_tool("get_evidence", {"event_id": event.id, "evidence_id": evidence.id})
                     assert corrupt.isError and "evidence_integrity_error" in corrupt.content[0].text
     asyncio.run(run())
+
+
+_INIT = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+         "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}}
+
+
+def _host_status(tmp_path, host, allowed):
+    from pydantic import SecretStr
+
+    app = create_app(Settings(_env_file=None, data_dir=tmp_path, api_key=SecretStr("k" * 16), mcp_allowed_hosts=allowed))
+    mount_mcp(app)
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8000") as c:
+                r = await c.post("/mcp", json=_INIT, headers={"X-API-Key": "k" * 16, "Host": host,
+                                 "Accept": "application/json, text/event-stream"})
+                return r.status_code
+    return asyncio.run(run())
+
+
+def test_mcp_lan_host_allowed_by_default(tmp_path):
+    assert _host_status(tmp_path, "192.168.1.5", None) == 200
+
+
+def test_mcp_allowed_hosts_setting_enforced(tmp_path):
+    assert _host_status(tmp_path, "192.168.1.5", ["127.0.0.1:*"]) == 421
+    assert _host_status(tmp_path, "127.0.0.1:8000", ["127.0.0.1:*"]) == 200
+
+
+def test_mcp_allowed_hosts_env_parsing(monkeypatch):
+    monkeypatch.setenv("SECLAYER_MCP_ALLOWED_HOSTS", "127.0.0.1:*, demo.example.com")
+    assert Settings(_env_file=None).mcp_allowed_hosts == ["127.0.0.1:*", "demo.example.com"]
+
+
+def test_mcp_query_events_empty_returns_text_block(app, settings):
+    mount_mcp(app)
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with streamablehttp_client("http://127.0.0.1:8000/mcp", headers={"X-API-Key": settings.api_key.get_secret_value()},
+                                             httpx_client_factory=_factory(app)) as (read, write, _):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    result = await session.call_tool("query_events", {"type": "airport_disruption"})
+                    assert not result.isError
+                    assert [b.text for b in result.content] == ["no events match the filter"]
+                    assert result.structuredContent == {"result": []}
+    asyncio.run(run())

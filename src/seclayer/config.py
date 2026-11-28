@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from pydantic import Field, SecretStr, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -26,12 +26,23 @@ class Settings(BaseSettings):
     cdse_client_secret: SecretStr | None = Field(None, validation_alias="CDSE_CLIENT_SECRET")
     host: str = "127.0.0.1"
     port: Annotated[int, Field(ge=1, le=65535)] = 8000
+    # SECLAYER_MCP_ALLOWED_HOSTS: comma-separated Host values (e.g. "127.0.0.1:*,demo.example.com").
+    # Unset -> MCP DNS-rebinding protection is off (the endpoint still requires X-API-Key).
+    mcp_allowed_hosts: Annotated[list[str] | None, NoDecode] = None
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
     @field_validator("data_dir")
     @classmethod
     def _resolve_data_dir(cls, v: Path) -> Path:
         return v.expanduser().resolve()
+
+    @field_validator("mcp_allowed_hosts", mode="before")
+    @classmethod
+    def _split_hosts(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            hosts = [h.strip() for h in v.split(",") if h.strip()]
+            return hosts or None
+        return v
 
     @field_validator("log_level", mode="before")
     @classmethod

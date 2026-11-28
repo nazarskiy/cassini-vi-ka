@@ -6,3 +6,4 @@ data/
 .remember/
 .pytest_cache/
 *.tmp
+logs/
