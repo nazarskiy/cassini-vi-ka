@@ -486,6 +486,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     from seclayer.a2a_agent.mount import mount_a2a
     extensions.append(mount_a2a)
     extensions.append(live_runner_extension(runner))
+    from seclayer.facilities.ring_fetch import ring_fetch_extension
+    extensions.append(ring_fetch_extension(settings))  # T28b; off with SECLAYER_FACILITIES_RING_FETCH=0
     app = create_app(settings, extensions=extensions, site_registry=registry)
     uvicorn.run(app, host=settings.host, port=settings.port, log_level=settings.log_level.lower())
     return 0

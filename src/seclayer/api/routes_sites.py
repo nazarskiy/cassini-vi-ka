@@ -1,5 +1,7 @@
 """REST routes for monitored sites (T19): airfields and ports, runtime-editable."""
 
+import logging
+
 from fastapi import Depends, Query, Request, Response
 from fastapi.responses import JSONResponse
 
@@ -24,6 +26,7 @@ from seclayer.sites import (
     search_ports,
 )
 
+log = logging.getLogger("seclayer.api.sites")
 _NONE = Depends(strict_query(frozenset()))
 _CATALOG = Depends(strict_query(frozenset({"q", "country", "limit"})))
 
@@ -54,6 +57,16 @@ def _add(request: Request, kind: str, call):
         raise err(422, code, message or code) from None
     except SitesFileCorrupt as exc:
         raise err(503, "sites_file_corrupt", str(exc)) from None
+
+
+def _schedule_ring(request: Request, code: str, site) -> None:
+    """Ask the optional runtime ring fetcher (T28b) for facilities around a new site; never raises."""
+    try:
+        fetcher = getattr(request.app.state, "ring_fetcher", None)
+        if fetcher:
+            fetcher.schedule(code=code, lat=site.lat, lon=site.lon)
+    except Exception:  # noqa: BLE001
+        log.exception("ring fetch scheduling failed for %s", code)
 
 
 def _remove(kind: str, call, ident: str) -> Response:
@@ -100,6 +113,7 @@ def add_airfield(request: Request, body: AirfieldCreate) -> JSONResponse:
     reg = request.app.state.site_registry
     site = _add(request, "airfield", lambda: reg.add_airfield(
         body.icao, name=body.name, point=body.point, radius_nm=body.radius_nm))
+    _schedule_ring(request, site.icao, site)
     return json_response(_airfield_out(site), 201, {"Location": f"/v1/airfields/{site.icao}"})
 
 
@@ -142,6 +156,7 @@ def add_port(request: Request, body: PortCreate) -> JSONResponse:
     reg = request.app.state.site_registry
     site = _add(request, "port", lambda: reg.add_port(
         body.locode, name=body.name, point=body.point, radius_nm=body.radius_nm))
+    _schedule_ring(request, site.locode, site)
     return json_response(_port_out(site), 201, {"Location": f"/v1/ports/{site.locode}"})
 
 
