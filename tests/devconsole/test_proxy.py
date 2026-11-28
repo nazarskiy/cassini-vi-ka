@@ -238,3 +238,39 @@ async def test_proxy_forwards_site_writes(make_app, method, path, body):
     assert seen[0].method == method and seen[0].content == body
     assert seen[0].url.raw_path == path.removeprefix("/proxy/layer").encode()
     assert seen[0].headers["x-api-key"] == "srv-key"
+
+
+async def test_site_routes_allowed_and_forwarded(make_app):
+    seen = []
+
+    def handler(req):
+        seen.append(req)
+        if req.method == "DELETE":
+            return httpx.Response(204)
+        if req.method == "POST":
+            return httpx.Response(201, json={"locode": "FIKTK"})
+        return httpx.Response(200, json=[])
+
+    _app, client, traffic = make_app(handler)
+    assert (await client.get("/proxy/layer/v1/status")).status_code == 200
+    assert (await client.get("/proxy/layer/v1/ports/catalog?q=hel&limit=10")).status_code == 200
+    r = await client.post("/proxy/layer/v1/ports", json={"locode": "FIKTK", "name": "Kotka", "point": [26.95, 60.46]})
+    assert r.status_code == 201 and r.json() == {"locode": "FIKTK"}
+    r = await client.delete("/proxy/layer/v1/airfields/EKCH")
+    assert r.status_code == 204 and r.content == b""
+    assert [(s.method, s.url.raw_path) for s in seen] == [
+        ("GET", b"/v1/status"), ("GET", b"/v1/ports/catalog?q=hel&limit=10"), ("POST", b"/v1/ports"), ("DELETE", b"/v1/airfields/EKCH"),
+    ]
+    assert json.loads(seen[2].content)["locode"] == "FIKTK"
+    assert all(s.headers["x-api-key"] == "srv-key" for s in seen)
+    entries = traffic.list(limit=10)
+    assert len(entries) == 4 and all(e["upstream"] == "layer" for e in entries)
+
+
+@pytest.mark.parametrize("raw", [b"/proxy/layer/v1/ports/..%2f..%2fmetrics", b"/proxy/layer/v1/ports/%2e%2e"])
+async def test_site_ids_with_traversal_rejected(make_app, raw):
+    calls = []
+    app, _client, _t = make_app(lambda r: calls.append(r) or httpx.Response(200))
+    status, _h, body = await raw_asgi_get(app, raw)
+    assert status == 404 and json.loads(body)["code"] == "not_proxied"
+    assert calls == []

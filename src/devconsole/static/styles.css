@@ -129,3 +129,10 @@ details.more{border-top:1px solid var(--line);padding-top:6px;margin-top:2px}
 details.more>summary{cursor:pointer;font-size:12px;font-weight:650;margin-bottom:6px}
 table.data td.nowrap,table.data th.nowrap{white-space:nowrap;overflow-wrap:normal}
 .clamp2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+
+.site-dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:#8a8f98}
+.site-dot.ok{background:#3f7d4e}
+.site-dot.alert{background:#c4452d}
+.site-dot.down{background:#b58105}
+.site-dot.no_baseline{background:#8a8f98}
+.site-dot.unknown{background:#b9bec6;outline:1px dashed #8a8f98}

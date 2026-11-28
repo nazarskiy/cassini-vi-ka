@@ -1,12 +1,14 @@
+import { subjectLabel } from "./sites.js";
 import { registerTab, api, h, store, navigate, renderJson, fmtTime, fmtNum, shortId, sha256Hex, hasSubtle, loadLeaflet, toast } from "./core.js";
 
-const TYPES = ["airport_disruption", "watchlist_flight"];
+const TYPES = ["airport_disruption", "watchlist_flight", "watchlist_vessel"];
 const list = (s) => String(s || "").split(",").map((x) => x.trim()).filter(Boolean);
 const dtl = (v) => (v ? (v.length === 16 ? v + ":00Z" : v.endsWith("Z") ? v : v + "Z") : null);
 
 export function filterToQuery(f) {
   return {
     type: f.type && f.type.length ? f.type : null, airfield: list(f.airfield), icao24: list(f.icao24), h3: list(f.h3),
+    domain: list(f.domain), port: list(f.port), mmsi: list(f.mmsi), imo: list(f.imo),
     bbox: f.bbox || null, since: dtl(f.since), until: dtl(f.until),
     min_score: f.min_score === "" ? null : f.min_score, min_confidence: f.min_confidence === "" ? null : f.min_confidence,
     limit: f.limit || 50,
@@ -68,7 +70,7 @@ async function trackMap(fc) {
 
 export function mountEvents(el, params) {
   let selected = null, cursor = null, items = [], blobUrl = null, alive = true;
-  const filter = Object.assign({ type: [], airfield: "", icao24: "", h3: "", bbox: "", since: "", until: "", min_score: "", min_confidence: "", limit: 50 }, store.getJson("events.filter", {}) || {});
+  const filter = Object.assign({ type: [], airfield: "", icao24: "", h3: "", domain: "", port: "", mmsi: "", imo: "", bbox: "", since: "", until: "", min_score: "", min_confidence: "", limit: 50 }, store.getJson("events.filter", {}) || {});
 
   const inp = (name, label, attrs = {}) => {
     const i = h("input", { id: "f-" + name, type: "text", value: filter[name] ?? "", ...attrs });
@@ -86,7 +88,7 @@ export function mountEvents(el, params) {
     const n = new Date(), p = new Date(n - 864e5), f = (d) => d.toISOString().slice(0, 16);
     filter.since = f(p); filter.until = f(n); since.querySelector("input").value = filter.since; until.querySelector("input").value = filter.until;
   } });
-  form.append(h("div", { class: "filter-grid" }, typeBox, inp("airfield", "airfield (ICAO list)", { placeholder: "EKCH,EBBR" }), inp("icao24", "icao24 (list)"), since, until,
+  form.append(h("div", { class: "filter-grid" }, typeBox, inp("airfield", "airfield (ICAO list)", { placeholder: "EKCH,EBBR" }), inp("icao24", "icao24 (list)"), inp("port", "port (LOCODE list)", { placeholder: "FIHEL,FITKU" }), inp("mmsi", "mmsi (list)"), inp("imo", "imo (list)"), inp("domain", "domain (list)", { placeholder: "air,maritime" }), since, until,
     inp("min_score", "min score", { type: "number", min: 0, max: 1, step: 0.01 }), inp("min_confidence", "min confidence", { type: "number", min: 0, max: 1, step: 0.01 })),
     h("details", { class: "more" }, h("summary", { text: "More filters" }), h("div", { class: "filter-grid" }, inp("h3", "h3 cells (list)"),
       inp("bbox", "bbox", { placeholder: "minLon,minLat,maxLon,maxLat" }), inp("limit", "limit (1..100)", { type: "number", min: 1, max: 100 }))),
@@ -101,7 +103,7 @@ export function mountEvents(el, params) {
     h("section", { class: "panel", style: "margin-bottom:12px" }, form),
     h("div", { class: "split", style: "grid-template-columns:minmax(560px,1.1fr) minmax(0,1fr)" }, h("div", { class: "stack" }, msg, h("section", { class: "panel table-wrap" }, table, more)), detail));
 
-  const subj = (e) => { const s = e.subject || {}; return [s.airfield, s.icao24, s.registration, s.callsign].filter(Boolean).join(" · "); };
+  const subj = (e) => subjectLabel(e.subject);
   function renderRows() {
     tbody.replaceChildren(...items.map((e) => {
       const tr = h("tr", { class: "clickable" + (selected === e.id ? " selected" : ""), tabindex: 0 },
@@ -149,7 +151,7 @@ export function mountEvents(el, params) {
           h("button", { class: "btn", type: "button", text: "Explain via A2A", onClick: () => navigate("#dev/a2a", { explain: id }) }),
           h("button", { class: "btn", type: "button", text: "Show webhook deliveries", onClick: () => navigate("#dev/webhooks", { event_id: id }) }))),
       h("section", { class: "panel" }, h("h3", { text: "Facts" }), kvs([["type", e.type], ["start", fmtTime(t.start)], ["end", fmtTime(t.end)], ["detected_at", fmtTime(t.detected_at)],
-        ["subject kind", s.kind], ["airfield", s.airfield], ["icao24", s.icao24], ["registration", s.registration], ["callsign", s.callsign], ["operator", s.operator], ["type code", s.type_code],
+        ["subject kind", s.kind], ["airfield", s.airfield], ["icao24", s.icao24], ["registration", s.registration], ["callsign", s.callsign], ["operator", s.operator], ["name", s.name], ["mmsi", s.mmsi], ["imo", s.imo], ["flag", s.flag], ["port", s.port], ["type code", s.type_code],
         ["h3", loc.h3], ["point (lon, lat)", loc.point && loc.point.join(", ")]])),
       b ? h("section", { class: "panel" }, h("h3", { text: "Baseline" }), kvs([["metric", b.metric], ["observed", b.observed], ["expected", b.expected], ["ratio", b.ratio], ["window_days", b.window_days]])) : null,
       h("section", { class: "panel" }, h("h3", { text: "Provenance" }), kvs([["detector", pv.detector], ["run_id", pv.run_id], ["sources", (pv.sources || []).map((x) => `${x.name} (${x.license || "?"}) retrieved ${x.retrieved_at || "?"}`).join("; ")]])),

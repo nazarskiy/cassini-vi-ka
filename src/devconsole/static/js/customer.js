@@ -1,3 +1,4 @@
+import { statusSummary, mergeSites, siteState, STATE_LABEL } from "./sites.js";
 import { registerTab, api, h, proxyUrl, sseConnect, getConfig, fmtTime, fmtNum, announce, poll } from "./core.js";
 
 const EXAMPLES = ["events at EKCH last 24h", "events at EBBR last 24h", "events last 24h"];
@@ -12,7 +13,7 @@ registerTab({
     const live = h("span", { class: "pill muted", text: "Connecting" });
     const count = h("span", { class: "badge", text: "0 new" });
 
-    const who = (e) => { const s = e.subject || {}; return s.registration || s.airfield || s.callsign || s.icao24 || s.operator || ""; };
+    const who = (e) => { const s = e.subject || {}; return s.registration || s.name || s.airfield || s.port || s.callsign || s.icao24 || s.mmsi || s.operator || ""; };
     const card = (a) => {
       const e = a.event || {};
       const ack = h("button", { class: "btn small", type: "button", text: "Acknowledge", hidden: a.status !== "new" });
@@ -55,6 +56,28 @@ registerTab({
     }, { events: ["alert"] });
     const stopPoll = poll(refresh, 30000, { immediate: true });
 
+    // monitoring summary (read-only, no status codes shown to customers)
+    const monText = h("p", { "aria-live": "polite", text: "Loading monitoring status..." }), monChips = h("div", { class: "chips" }), monWatch = h("div", { class: "stack" });
+    const monLink = h("a", { href: "#", target: "_blank", rel: "noopener", text: "Open the monitoring board" });
+    getConfig().then((c) => { monLink.href = String(c.alerts_url || "").replace(/\/+$/, "") + "/#monitoring"; }).catch(() => { monLink.hidden = true; });
+    const monitor = async () => {
+      const st = await api("layer", "/v1/status");
+      if (!alive) return;
+      if (!st.ok || !st.data || typeof st.data !== "object") { monText.textContent = "Monitoring status is unavailable right now."; monChips.replaceChildren(); monWatch.replaceChildren(); return; }
+      const [af, pt] = await Promise.all([api("layer", "/v1/airfields"), api("layer", "/v1/ports")]);
+      if (!alive) return;
+      const now = Date.now(), sum = statusSummary(st.data, now);
+      monText.textContent = sum.text;
+      const m = mergeSites(af.ok && Array.isArray(af.data) ? af.data : [], pt.ok && Array.isArray(pt.data) ? pt.data : [], st.data);
+      const chips = [...m.airfields.map((s) => ["airfields", s.icao, s]), ...m.ports.map((s) => ["ports", s.locode, s])].slice(0, 8).map(([k, id, s]) => {
+        const state = siteState(s, k, st.data.feeds, now);
+        return h("span", { class: "chip" }, h("span", { class: "site-dot " + state }), `${id} ${STATE_LABEL[state].toLowerCase()}`);
+      });
+      monChips.replaceChildren(...chips);
+      monWatch.replaceChildren(...sum.watchlisted.map((w) => h("div", { class: "notice bad", text: `${w.name} at ${w.locode}${w.risk ? ` (${w.risk})` : ""}` })));
+    };
+    const stopMon = poll(monitor, 15000, { immediate: true });
+
     // rules
     const rulesBody = h("div", { class: "stack" });
     api("alerts", "/api/rules").then((r) => {
@@ -85,9 +108,10 @@ registerTab({
     root.append(h("div", { class: "cust stack" },
       h("div", { class: "view-head" }, h("h1", { text: "Alerts" }), h("div", { class: "toolbar" }, count, live)),
       h("section", { class: "panel stack" }, h("div", { class: "toolbar", role: "group", "aria-label": "Show" }, ...tabs), feedMsg, feed, more),
+      h("section", { class: "panel stack" }, h("h2", { text: "Monitoring" }), monText, monChips, monWatch, h("p", {}, monLink)),
       h("section", { class: "panel stack" }, h("h2", { text: "Rules" }), h("p", { class: "muted small", text: "These rules decide which events become alerts. They are read-only here." }), rulesBody),
       h("section", { class: "panel stack" }, h("h2", { text: "Ask the layer" }), askForm, answer),
       h("p", {}, link)));
-    return () => { alive = false; es.close(); stopPoll(); };
+    return () => { alive = false; es.close(); stopPoll(); stopMon(); };
   },
 });

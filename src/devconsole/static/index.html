@@ -49,7 +49,7 @@
 
   <script type="module">
     import { start } from "./js/core.js";
-    const mods = ["dev-overview","dev-events","dev-baselines","dev-airfields","dev-webhooks","dev-mcp","dev-a2a","dev-traffic","dev-data","customer"];
+    const mods = ["dev-overview","dev-events","dev-baselines","dev-sites","dev-webhooks","dev-mcp","dev-a2a","dev-traffic","dev-data","customer"];
     await Promise.allSettled(mods.map(m => import(`./js/${m}.js`).catch(e => console.error("tab failed", m, e))));
     start();
   </script>
