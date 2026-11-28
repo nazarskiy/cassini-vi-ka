@@ -45,6 +45,7 @@ def test_hook_authenticates_raw_bytes_and_deduplicates(tmp_path):
         assert bad.status_code == 401
         ok = client.post("/hooks/layer", content=body, headers={"X-Signature": signature})
         assert ok.status_code == 200
+        # still exactly one alert with the five seed rules: the vessel and port rules do not match make_event()
         assert ok.json() == {"status": "processed", "alerts": 1}
         again = client.post("/hooks/layer", content=body, headers={"X-Signature": signature})
         assert again.json() == {"status": "duplicate", "alerts": 0}
@@ -74,6 +75,13 @@ async def test_alerts_uses_real_t11_subscription_rest_and_signed_hook(tmp_path):
     listed = await real_client.list_subscriptions()
     assert len(listed) == 1
     assert listed[0]["url"] == settings.callback_url
+    from alertsapp.layer_sync import SUBSCRIPTION_FILTER
+    first_id, first_secret = alerts.state.layer_sync.subscription_id, alerts.state.layer_sync.secret
+    await alerts.state.layer_sync.ensure_subscription()
+    assert (alerts.state.layer_sync.subscription_id, alerts.state.layer_sync.secret) == (first_id, first_secret)
+    listed = await real_client.list_subscriptions()
+    assert len(listed) == 1 and listed[0]["url"] == settings.callback_url
+    assert {str(getattr(t, "value", t)) for t in listed[0]["filter"]["type"]} == set(SUBSCRIPTION_FILTER["type"])
 
     payload = json.dumps({"subscription_id": alerts.state.layer_sync.subscription_id,
                           "delivery_id": "delivery-1", "event": make_event()}, separators=(",", ":")).encode()

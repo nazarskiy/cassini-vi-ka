@@ -1,0 +1,522 @@
+/* Monitoring board: map + per-site status + add/remove sites. Classic script; uses window.BoardHelpers. */
+(function () {
+  'use strict';
+  var H = window.BoardHelpers;
+  var $ = function (s, root) { return (root || document).querySelector(s); };
+  var REFRESH_MS = 15000;
+  var st = {
+    built: false, visible: false, overview: null, loadedAt: null, staleSince: null, inflight: false, timer: null,
+    fitPending: true, selected: null, addKind: 'airfields', pendingRemove: null, pendingTimer: null, rowErrors: new Map(),
+    L: null, mode: null, map: null, layers: new Map(), canvas: null, hits: [], searchTimer: null, searchSeq: 0, results: []
+  };
+  var pane = $('#boardPane'), main = $('#main');
+
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined && text !== null) n.textContent = text;
+    return n;
+  }
+  function toast(msg) {
+    var t = $('#toast'); if (!t) return;
+    t.textContent = msg; t.classList.add('show');
+    setTimeout(function () { t.classList.remove('show'); }, 3600);
+  }
+  async function api(path, options) {
+    var opts = options || {};
+    var res = await fetch(path, Object.assign({}, opts, { headers: Object.assign({}, opts.body ? { 'Content-Type': 'application/json' } : {}, opts.headers || {}) }));
+    if (!res.ok) {
+      var msg = 'Request failed (' + res.status + ')';
+      try {
+        var body = await res.json(); var d = body.detail;
+        if (d && typeof d === 'object' && !Array.isArray(d) && d.message) msg = d.message;
+        else if (Array.isArray(d) && d[0] && d[0].msg) msg = d[0].msg;
+        else if (typeof d === 'string') msg = d;
+      } catch (e) { /* keep default */ }
+      var err = new Error(String(msg).slice(0, 200)); err.status = res.status; throw err;
+    }
+    if (res.status === 204) return null;
+    return res.json();
+  }
+
+  // ---- Leaflet loader -------------------------------------------------------------------
+  var leafletPromise = null;
+  function loadLeaflet() {
+    if (window.L) return Promise.resolve(window.L);
+    if (leafletPromise) return leafletPromise;
+    leafletPromise = new Promise(function (resolve) {
+      var done = false, timer = null;
+      function finish(v) {
+        if (done) return; done = true; clearTimeout(timer);
+        if (!v) leafletPromise = null;
+        resolve(v);
+      }
+      var link = document.querySelector('link[href*="leaflet@1.9.4"]');
+      if (!link) {
+        link = document.createElement('link'); link.rel = 'stylesheet'; link.crossOrigin = '';
+        link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'; document.head.appendChild(link);
+      }
+      var script = document.querySelector('script[src*="leaflet@1.9.4"]');
+      if (!script) {
+        script = document.createElement('script'); script.crossOrigin = '';
+        script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'; document.head.appendChild(script);
+      }
+      script.addEventListener('load', function () { finish(window.L || null); });
+      script.addEventListener('error', function () { script.remove(); finish(null); });
+      timer = setTimeout(function () { finish(window.L || null); }, 5000);
+    });
+    return leafletPromise;
+  }
+
+  // ---- DOM skeleton -----------------------------------------------------------------------
+  function build() {
+    st.built = true;
+    var head = el('div', 'board-head');
+    head.append(el('div', 'eyebrow', 'LIVE MONITORING'));
+    var h1 = el('h1', null, 'Monitoring board'); h1.id = 'boardTitle'; head.append(h1);
+
+    var grid = el('div', 'board-grid');
+    var left = el('div', 'board-left'), right = el('div', 'board-right');
+
+    var bar = el('div', 'board-toolbar');
+    var refresh = el('button', 'button', 'Refresh'); refresh.type = 'button'; refresh.id = 'boardRefresh';
+    refresh.addEventListener('click', function () { load(); });
+    var fit = el('button', 'button', 'Fit all'); fit.type = 'button';
+    fit.addEventListener('click', function () { fitAll(); });
+    var updated = el('span', 'board-updated', 'Not loaded'); updated.id = 'boardUpdated';
+    var feeds = el('span', 'board-feeds'); feeds.id = 'boardFeeds';
+    bar.append(refresh, fit, updated, feeds);
+
+    var notice = el('div', 'notice'); notice.id = 'boardNotice'; notice.setAttribute('role', 'status'); notice.setAttribute('aria-live', 'polite');
+    var mapHost = el('div', 'board-map-host'); mapHost.id = 'boardMapHost';
+    var empty = el('p', 'board-empty', 'No monitored sites. Search the catalog to add one.'); empty.id = 'boardEmpty'; empty.hidden = true;
+    left.append(bar, notice, mapHost, empty);
+
+    right.append(buildAddPanel());
+    var list = el('div', 'site-list'); list.id = 'siteList'; list.setAttribute('aria-label', 'Monitored sites');
+    right.append(list);
+
+    grid.append(left, right);
+    pane.append(head, grid);
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && st.visible) clearSelection();
+    });
+    window.addEventListener('resize', function () {
+      if (st.visible && st.mode === 'canvas') drawCanvas();
+      if (st.visible && st.mode === 'leaflet' && st.map) st.map.invalidateSize();
+    });
+  }
+
+  function buildAddPanel() {
+    var box = el('section', 'add-panel'); box.setAttribute('aria-label', 'Add site');
+    box.append(el('h2', null, 'Add site'));
+    var tabs = el('div', 'add-tabs'); tabs.setAttribute('role', 'group'); tabs.setAttribute('aria-label', 'Site type');
+    [['airfields', 'Airfield'], ['ports', 'Port']].forEach(function (pair) {
+      var b = el('button', 'view-tab' + (pair[0] === st.addKind ? ' active' : ''), pair[1]); b.type = 'button'; b.dataset.kind = pair[0];
+      b.setAttribute('aria-pressed', pair[0] === st.addKind ? 'true' : 'false');
+      b.addEventListener('click', function () {
+        st.addKind = pair[0];
+        tabs.querySelectorAll('button').forEach(function (x) { var on = x === b; x.classList.toggle('active', on); x.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+        updateCustomLabels(); search();
+      });
+      tabs.append(b);
+    });
+    var input = el('input'); input.type = 'search'; input.id = 'siteSearch'; input.placeholder = 'Search the catalog (name or code)';
+    input.setAttribute('aria-label', 'Search the catalog'); input.autocomplete = 'off';
+    input.addEventListener('input', function () { clearTimeout(st.searchTimer); st.searchTimer = setTimeout(search, 250); });
+    var results = el('div', 'catalog-results'); results.id = 'catalogResults'; results.setAttribute('role', 'listbox'); results.setAttribute('aria-label', 'Catalog results');
+    var addMsg = el('p', 'error'); addMsg.id = 'addMessage'; addMsg.setAttribute('role', 'alert');
+
+    var details = el('details', 'custom-site'); details.append(el('summary', null, 'Add a custom site'));
+    var form = el('form'); form.id = 'customSiteForm'; form.noValidate = true;
+    function field(name, label, attrs) {
+      var l = el('label'); l.append(document.createTextNode(label));
+      var i = el('input'); i.name = name; Object.keys(attrs || {}).forEach(function (k) { i.setAttribute(k, attrs[k]); }); l.append(i); form.append(l); return i;
+    }
+    field('id', 'ID', { maxlength: '5', autocomplete: 'off' });
+    field('name', 'Name', { maxlength: '100' });
+    field('lon', 'Longitude', { inputmode: 'decimal' });
+    field('lat', 'Latitude', { inputmode: 'decimal' });
+    field('radius_nm', 'Radius (nm, optional)', { inputmode: 'decimal' });
+    var cerr = el('p', 'error'); cerr.id = 'customError'; cerr.setAttribute('role', 'alert');
+    var submit = el('button', 'button primary', 'Add custom site');
+    form.append(cerr, submit);
+    form.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var f = form.elements;
+      var v = H.validateCustomSite(st.addKind, { id: f.id.value, name: f.name.value, lon: f.lon.value, lat: f.lat.value, radius_nm: f.radius_nm.value });
+      if (!v.ok) { cerr.textContent = v.error; return; }
+      cerr.textContent = '';
+      addSite(st.addKind, v.body, cerr).then(function (ok) { if (ok) form.reset(); });
+    });
+    details.append(form);
+    box.append(tabs, input, results, addMsg, details);
+    setTimeout(updateCustomLabels, 0);
+    return box;
+  }
+  function updateCustomLabels() {
+    var form = $('#customSiteForm'); if (!form) return;
+    var air = st.addKind === 'airfields';
+    form.elements.id.placeholder = air ? 'EFHK' : 'FIKTK';
+    form.elements.id.maxLength = air ? 4 : 5;
+    form.elements.radius_nm.placeholder = air ? '40' : '12';
+  }
+
+  // ---- Catalog search + add --------------------------------------------------------------
+  function monitoredIds(kind) {
+    var o = st.overview; if (!o) return new Set();
+    return new Set((kind === 'airfields' ? o.airfields : o.ports).map(H.siteId));
+  }
+  async function search() {
+    var q = $('#siteSearch').value.trim(), host = $('#catalogResults'), kind = st.addKind;
+    var seq = ++st.searchSeq;
+    $('#addMessage').textContent = '';
+    if (q.length < 2) { host.replaceChildren(); return; }
+    try {
+      var items = await api('/api/sites/catalog/' + kind + '?q=' + encodeURIComponent(q) + '&limit=8');
+      if (seq !== st.searchSeq) return;
+      var mon = monitoredIds(kind);
+      host.replaceChildren();
+      if (!items.length) host.append(el('p', 'subtle', 'No catalog matches.'));
+      items.forEach(function (it) {
+        var id = it.icao || it.locode, row = el('div', 'catalog-row'); row.setAttribute('role', 'option');
+        row.append(el('span', 'mono', id), el('span', 'catalog-name', ' ' + (it.name || '') + (it.country ? ' (' + it.country + ')' : '')));
+        var b = el('button', 'button', mon.has(id) ? 'Monitored' : 'Add'); b.type = 'button'; b.disabled = mon.has(id);
+        b.setAttribute('aria-label', (mon.has(id) ? 'Already monitored ' : 'Add ') + id);
+        b.addEventListener('click', function () {
+          b.disabled = true;
+          addSite(kind, kind === 'airfields' ? { icao: id } : { locode: id }, $('#addMessage')).then(function (ok) { if (ok) search(); else b.disabled = false; });
+        });
+        row.append(b); host.append(row);
+      });
+    } catch (e) { if (seq === st.searchSeq) $('#addMessage').textContent = e.message; }
+  }
+  async function addSite(kind, body, errHost) {
+    var id = body.icao || body.locode;
+    errHost.textContent = '';
+    try {
+      await api('/api/sites/' + kind, { method: 'POST', body: JSON.stringify(body) });
+    } catch (e) { errHost.textContent = e.message; return false; }
+    toast(kind === 'airfields' ? 'Added ' + id + '. It shows no baseline until history builds up.' : 'Added ' + id + '.');
+    st.fitPending = true;
+    st.selected = kind + ':' + id;
+    await load();
+    select(st.selected, true);
+    return true;
+  }
+
+  // ---- Data loading ------------------------------------------------------------------------
+  async function load() {
+    if (st.inflight) return;
+    st.inflight = true;
+    try {
+      var data = await api('/api/sites/overview');
+      st.overview = data; st.loadedAt = Date.now(); st.staleSince = null;
+      $('#boardNotice').textContent = data.status_error ? 'Live status unavailable; showing registered sites only.' : '';
+      render();
+    } catch (e) {
+      if (!st.staleSince) st.staleSince = st.loadedAt || Date.now();
+      $('#boardNotice').textContent = 'Layer unavailable: ' + e.message;
+      renderUpdated();
+    } finally { st.inflight = false; }
+  }
+  function renderUpdated() {
+    var u = $('#boardUpdated'); if (!u) return;
+    var fmt = function (ms) { return new Date(ms).toISOString().slice(11, 19) + ' UTC'; };
+    if (st.staleSince) { u.textContent = 'stale since ' + fmt(st.staleSince); u.classList.add('stale'); }
+    else { u.classList.remove('stale'); u.textContent = st.loadedAt ? 'Updated ' + fmt(st.loadedAt) : 'Not loaded'; }
+  }
+
+  function allSites() {
+    var o = st.overview; if (!o) return [];
+    return o.airfields.map(function (s) { return { kind: 'airfields', site: s }; }).concat(o.ports.map(function (s) { return { kind: 'ports', site: s }; }));
+  }
+  function stateOf(kind, site) { return H.siteState(site, kind, st.overview.feeds, Date.now(), st.overview.status_error); }
+  function keyOf(kind, site) { return kind + ':' + H.siteId(site); }
+
+  function render() {
+    renderUpdated();
+    var o = st.overview, sites = allSites();
+    var feedsHost = $('#boardFeeds'); feedsHost.replaceChildren();
+    o.feeds.forEach(function (f) {
+      var p = el('span', 'feed-pill' + (f.last_error ? ' bad' : ''), f.name + (f.last_error ? ': error' : ': ok'));
+      p.title = f.last_error ? String(f.last_error).slice(0, 200) : 'Last ok ' + H.fmtAge(f.last_ok_at);
+      feedsHost.append(p);
+    });
+    $('#boardEmpty').hidden = sites.length > 0;
+    $('#boardMapHost').hidden = sites.length === 0;
+    if (st.selected && !sites.some(function (x) { return keyOf(x.kind, x.site) === st.selected; })) st.selected = null;
+    renderList();
+    if (!sites.length) return;
+    ensureView().then(function () {
+      if (st.mode === 'leaflet') renderLeaflet(); else drawCanvas();
+      if (st.fitPending) { st.fitPending = false; fitAll(); }
+    });
+  }
+
+  // ---- Side list ---------------------------------------------------------------------------
+  function popupLines(kind, site) {
+    var s = site.status, lines = [];
+    if (!s) lines.push(st.overview.status_error ? 'Live status unavailable' : 'Waiting for first poll');
+    else if (kind === 'airfields') lines.push(H.formatAirfieldLine(s));
+    else { lines.push(H.formatPortLine(s)); var w = H.formatWatchlisted(s.watchlisted_now); if (w) lines.push(w); }
+    return lines;
+  }
+  function renderList() {
+    var host = $('#siteList'), active = document.activeElement, focusKey = null, focusRole = null;
+    if (active && host.contains(active) && active.dataset) { focusKey = active.dataset.key; focusRole = active.dataset.role; }
+    host.replaceChildren();
+    allSites().forEach(function (x) {
+      var kind = x.kind, site = x.site, id = H.siteId(site), key = keyOf(kind, site), state = stateOf(kind, site), s = site.status;
+      var item = el('div', 'site-item');
+      var btn = el('button', 'site-row'); btn.type = 'button'; btn.dataset.kind = kind; btn.dataset.id = id; btn.dataset.key = key; btn.dataset.role = 'row';
+      if (st.selected === key) btn.setAttribute('aria-current', 'true');
+      var l1 = el('div', 'site-line1');
+      var dot = el('span', 'site-dot ' + state); dot.style.background = H.STATE_COLORS[state]; dot.setAttribute('aria-hidden', 'true');
+      l1.append(dot, el('span', 'site-state', H.STATE_LABELS[state]), el('span', 'mono site-id', id), el('span', 'site-name', site.name || ''), el('span', 'site-source', site.source || ''));
+      btn.append(l1);
+      var line2 = el('div', 'site-line2');
+      if (!s) line2.textContent = st.overview.status_error ? 'Live status unavailable' : 'Waiting for first poll';
+      else line2.textContent = kind === 'airfields' ? H.formatAirfieldLine(s) : H.formatPortLine(s);
+      btn.append(line2);
+      if (kind === 'ports' && s) {
+        var w = H.formatWatchlisted(s.watchlisted_now);
+        if (w) btn.append(el('div', 'site-watch', w));
+      }
+      var line4 = el('div', 'site-line4 subtle');
+      line4.textContent = s ? 'last poll ' + H.fmtAge(s.last_poll_at) + ' · ' + (Number.isFinite(s.events_24h) ? s.events_24h : '-') + ' events in 24 h' : '';
+      btn.append(line4);
+      btn.addEventListener('click', function () { select(key, true); });
+      var tools = el('div', 'site-tools');
+      if (s && s.events_24h > 0) {
+        var open = el('button', 'link-button', 'Open alerts'); open.type = 'button';
+        open.addEventListener('click', function () { window.Board.hide(); if (window.AlertsFeed) window.AlertsFeed.setSiteFilter(id); });
+        tools.append(open);
+      }
+      var rm = el('button', 'button quiet remove-site', st.pendingRemove === key ? 'Confirm remove' : 'Remove'); rm.type = 'button';
+      rm.dataset.key = key; rm.dataset.role = 'remove';
+      rm.setAttribute('aria-label', st.pendingRemove === key ? 'Confirm: stop monitoring ' + id : 'Stop monitoring ' + id);
+      rm.addEventListener('click', function () { removeClick(kind, id, key); });
+      tools.append(rm);
+      item.append(btn, tools);
+      var err = st.rowErrors.get(key);
+      if (err) { var p = el('p', 'error', err); p.setAttribute('role', 'alert'); item.append(p); }
+      host.append(item);
+    });
+    if (focusKey) {
+      var again = host.querySelector('[data-key="' + focusKey + '"][data-role="' + focusRole + '"]');
+      if (again) again.focus();
+    }
+  }
+  function removeClick(kind, id, key) {
+    if (st.pendingRemove !== key) {
+      st.pendingRemove = key; st.rowErrors.delete(key);
+      clearTimeout(st.pendingTimer);
+      st.pendingTimer = setTimeout(function () { st.pendingRemove = null; if (st.overview) renderList(); }, 4000);
+      renderList(); return;
+    }
+    clearTimeout(st.pendingTimer); st.pendingRemove = null;
+    api('/api/sites/' + kind + '/' + encodeURIComponent(id), { method: 'DELETE' }).then(function () {
+      if (st.selected === key) st.selected = null;
+      st.fitPending = true; load();
+    }).catch(function (e) { st.rowErrors.set(key, e.message); renderList(); });
+  }
+
+  // ---- Selection ---------------------------------------------------------------------------
+  function select(key, pan) {
+    st.selected = key;
+    renderList();
+    var row = $('#siteList [data-key="' + key + '"][data-role="row"]');
+    if (row && row.scrollIntoView) row.scrollIntoView({ block: 'nearest' });
+    if (st.mode === 'leaflet') {
+      var l = st.layers.get(key);
+      if (l) {
+        if (pan) {
+          if (st.map.getZoom() < 6) st.map.fitBounds(l.circle.getBounds(), { padding: [30, 30] });
+          else st.map.flyTo(l.marker.getLatLng(), st.map.getZoom());
+        }
+        l.marker.openPopup();
+      }
+    } else if (st.mode === 'canvas') drawCanvas();
+  }
+  function clearSelection() {
+    st.selected = null;
+    if (st.mode === 'leaflet' && st.map) st.map.closePopup();
+    if (st.overview) { renderList(); if (st.mode === 'canvas') drawCanvas(); }
+  }
+
+  // ---- Map view (Leaflet or schematic canvas) ------------------------------------------------
+  function ensureView() {
+    if (st.mode) return Promise.resolve();
+    if (st.viewPromise) return st.viewPromise;
+    st.viewPromise = loadLeaflet().then(function (L) {
+      st.viewPromise = null;
+      if (L) startLeaflet(L); else startCanvas();
+    });
+    return st.viewPromise;
+  }
+  function notice(text, retry) {
+    var host = $('#boardMapHost'), old = $('#basemapNotice'); if (old) old.remove();
+    if (!text) return;
+    var n = el('div', 'basemap-notice'); n.id = 'basemapNotice'; n.append(document.createTextNode(text + ' '));
+    if (retry) {
+      var b = el('button', 'button quiet', 'Retry basemap'); b.type = 'button';
+      b.addEventListener('click', function () {
+        b.disabled = true;
+        loadLeaflet().then(function (L) {
+          if (!L) { b.disabled = false; toast('Basemap still unavailable'); return; }
+          stopView(); startLeaflet(L); st.fitPending = true; render();
+        });
+      });
+      n.append(b);
+    }
+    host.prepend(n);
+  }
+  function stopView() {
+    if (st.map) { st.map.remove(); st.map = null; }
+    st.layers = new Map(); st.canvas = null; st.mode = null;
+    var host = $('#boardMapHost'); Array.from(host.children).forEach(function (c) { c.remove(); });
+  }
+  function startLeaflet(L) {
+    st.L = L; st.mode = 'leaflet';
+    var host = $('#boardMapHost'); host.replaceChildren();
+    var div = el('div', 'board-map'); div.id = 'boardMap'; div.setAttribute('role', 'region'); div.setAttribute('aria-label', 'Map of monitored airfields and ports');
+    host.append(div);
+    st.map = L.map(div, { worldCopyJump: true }).setView([55, 15], 4);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 18, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+    }).addTo(st.map);
+    st.map.on('popupclose', function () { /* selection stays until Escape or another pick */ });
+    setTimeout(function () { if (st.map) st.map.invalidateSize(); }, 0);
+  }
+  function startCanvas() {
+    st.mode = 'canvas';
+    var host = $('#boardMapHost'); host.replaceChildren();
+    st.canvas = el('canvas', 'board-canvas'); st.canvas.height = 420;
+    st.canvas.addEventListener('click', canvasClick);
+    host.append(st.canvas);
+    notice('Basemap unavailable, showing a schematic.', true);
+  }
+  function stateStyle(state) {
+    var c = H.STATE_COLORS[state];
+    return { color: c, fillColor: c, dashArray: state === 'unknown' ? '6 4' : null };
+  }
+  function popupNode(kind, site, state) {
+    var n = el('div', 'site-popup');
+    var t = el('strong', null, H.siteId(site) + (site.name ? ' · ' + site.name : '')); n.append(t);
+    n.append(el('div', null, H.STATE_LABELS[state]));
+    popupLines(kind, site).forEach(function (line) { n.append(el('div', null, line)); });
+    return n;
+  }
+  function renderLeaflet() {
+    var L = st.L, seen = new Set();
+    allSites().forEach(function (x) {
+      var kind = x.kind, site = x.site, key = keyOf(kind, site), state = stateOf(kind, site), style = stateStyle(state);
+      if (!Array.isArray(site.point)) return;
+      seen.add(key);
+      var ll = [site.point[1], site.point[0]], radiusM = (site.radius_nm || 0) * 1852;
+      var circleStyle = { color: style.color, weight: 2, fillColor: style.fillColor, fillOpacity: 0.12, dashArray: style.dashArray };
+      var markerStyle = { color: style.color, weight: 2, fillColor: style.fillColor, fillOpacity: 0.9, dashArray: kind === 'airfields' ? '3 3' : null };
+      var entry = st.layers.get(key);
+      if (!entry) {
+        var circle = L.circle(ll, Object.assign({ radius: radiusM }, circleStyle)).addTo(st.map);
+        var marker = L.circleMarker(ll, Object.assign({ radius: 7, className: kind === 'airfields' ? 'marker-airfield' : 'marker-port' }, markerStyle)).addTo(st.map);
+        marker.bindPopup(popupNode(kind, site, state));
+        var tip = document.createElement('span'); tip.textContent = H.siteId(site);
+        marker.bindTooltip(tip, { permanent: false });
+        marker.on('click', function () { st.selected = key; renderList(); var row = $('#siteList [data-key="' + key + '"][data-role="row"]'); if (row && row.scrollIntoView) row.scrollIntoView({ block: 'nearest' }); });
+        entry = { circle: circle, marker: marker };
+        st.layers.set(key, entry);
+      } else {
+        entry.circle.setLatLng(ll); entry.circle.setRadius(radiusM); entry.circle.setStyle(circleStyle);
+        entry.marker.setLatLng(ll); entry.marker.setStyle(markerStyle);
+        entry.marker.setPopupContent(popupNode(kind, site, state));
+      }
+    });
+    st.layers.forEach(function (entry, key) {
+      if (!seen.has(key)) { entry.circle.remove(); entry.marker.remove(); st.layers.delete(key); }
+    });
+  }
+  function fitAll() {
+    if (!st.overview || !allSites().length) return;
+    if (st.mode === 'leaflet' && st.map) {
+      var group = []; st.layers.forEach(function (e) { group.push(e.circle); });
+      if (group.length) st.map.fitBounds(st.L.featureGroup(group).getBounds(), { padding: [30, 30] });
+    } else if (st.mode === 'canvas') drawCanvas();
+  }
+
+  // ---- Canvas schematic ----------------------------------------------------------------------
+  function drawCanvas() {
+    var c = st.canvas; if (!c || !st.overview) return;
+    var sites = allSites(), airs = sites.filter(function (x) { return x.kind === 'airfields'; }).length;
+    c.width = Math.max(320, c.parentElement ? c.parentElement.clientWidth : 640);
+    c.setAttribute('role', 'img'); c.setAttribute('aria-label', 'Schematic map of ' + airs + ' airfields and ' + (sites.length - airs) + ' ports');
+    var ctx = c.getContext('2d'), W = c.width, Hh = c.height;
+    ctx.clearRect(0, 0, W, Hh);
+    var proj = H.projectSites(sites.map(function (x) { return x.site; }), W, Hh);
+    var b = proj.bbox; if (!b) return;
+    // lon/lat grid
+    var spanLat = (b.maxY - b.minY), step = H.gridStep(spanLat);
+    ctx.strokeStyle = '#dce3e8'; ctx.lineWidth = 1; ctx.fillStyle = '#8a8f98'; ctx.font = '10px sans-serif';
+    for (var lat = Math.ceil((b.minY) / step) * step; lat <= b.maxY; lat += step) {
+      var y = proj.project(b.lon0, lat)[1]; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); ctx.fillText(lat.toFixed(2) + '°', 4, y - 2);
+    }
+    var minLon = b.lon0 + b.minX / b.k, maxLon = b.lon0 + b.maxX / b.k, lstep = H.gridStep(maxLon - minLon);
+    for (var lon = Math.ceil(minLon / lstep) * lstep; lon <= maxLon; lon += lstep) {
+      var px = proj.project(lon, b.minY)[0]; ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, Hh); ctx.stroke(); ctx.fillText(lon.toFixed(2) + '°', px + 2, Hh - 4);
+    }
+    st.hits = [];
+    sites.forEach(function (x, i) {
+      var pt = proj.points[i], key = keyOf(x.kind, x.site), state = stateOf(x.kind, x.site), color = H.STATE_COLORS[state];
+      ctx.save();
+      ctx.fillStyle = color; ctx.strokeStyle = color; ctx.globalAlpha = 0.12;
+      ctx.beginPath(); ctx.arc(pt.x, pt.y, Math.max(pt.rPx, 1), 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1; ctx.lineWidth = st.selected === key ? 3 : 1.5; if (state === 'unknown') ctx.setLineDash([6, 4]);
+      ctx.beginPath(); ctx.arc(pt.x, pt.y, Math.max(pt.rPx, 1), 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = color;
+      if (x.kind === 'airfields') { ctx.beginPath(); ctx.moveTo(pt.x, pt.y - 9); ctx.lineTo(pt.x + 9, pt.y); ctx.lineTo(pt.x, pt.y + 9); ctx.lineTo(pt.x - 9, pt.y); ctx.closePath(); ctx.fill(); }
+      else { ctx.beginPath(); ctx.arc(pt.x, pt.y, 7, 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(pt.x, pt.y, 3, 0, Math.PI * 2); ctx.stroke(); }
+      ctx.fillStyle = '#26323a'; ctx.font = '11px sans-serif'; ctx.fillText(pt.id, pt.x + 12, pt.y + 4);
+      ctx.restore();
+      st.hits.push({ key: key, x: pt.x, y: pt.y });
+    });
+  }
+  function canvasClick(ev) {
+    var r = st.canvas.getBoundingClientRect(), x = (ev.clientX - r.left) * (st.canvas.width / r.width), y = (ev.clientY - r.top) * (st.canvas.height / r.height);
+    var best = null, bd = 12;
+    st.hits.forEach(function (h) { var d = Math.hypot(h.x - x, h.y - y); if (d <= bd) { bd = d; best = h; } });
+    if (best) select(best.key, false);
+  }
+
+  // ---- Show / hide ---------------------------------------------------------------------------
+  function startTimer() {
+    stopTimer();
+    st.timer = setInterval(function () { if (st.visible && !document.hidden && !st.inflight) load(); }, REFRESH_MS);
+  }
+  function stopTimer() { if (st.timer) { clearInterval(st.timer); st.timer = null; } }
+  function setButtons(board) {
+    var f = $('#viewFeed'), b = $('#viewBoard');
+    f.classList.toggle('active', !board); b.classList.toggle('active', board);
+    f.setAttribute('aria-pressed', board ? 'false' : 'true'); b.setAttribute('aria-pressed', board ? 'true' : 'false');
+  }
+  function show() {
+    if (!st.built) build();
+    st.visible = true; main.hidden = true; pane.hidden = false; setButtons(true);
+    if (location.hash !== '#monitoring') history.replaceState(null, '', '#monitoring');
+    if (st.map) setTimeout(function () { st.map.invalidateSize(); }, 0);
+    load(); startTimer();
+  }
+  function hide() {
+    st.visible = false; pane.hidden = true; main.hidden = false; setButtons(false); stopTimer();
+    if (location.hash === '#monitoring') history.replaceState(null, '', location.pathname + location.search);
+  }
+  window.Board = { show: show, hide: hide };
+  $('#viewBoard').addEventListener('click', show);
+  $('#viewFeed').addEventListener('click', hide);
+  document.addEventListener('visibilitychange', function () { if (st.visible && !document.hidden) load(); });
+  window.addEventListener('hashchange', function () {
+    if (location.hash === '#monitoring' && !st.visible) show();
+    else if (location.hash !== '#monitoring' && st.visible) hide();
+  });
+  if (location.hash === '#monitoring') show();
+})();

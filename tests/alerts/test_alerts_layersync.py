@@ -10,7 +10,7 @@ from ulid import ULID
 
 from alertsapp.engine import AlertEngine
 from alertsapp.layer_client import LayerClient, LayerError
-from alertsapp.layer_sync import LayerSync
+from alertsapp.layer_sync import SUBSCRIPTION_FILTER, LayerSync
 from alertsapp.settings import AlertsSettings
 from alertsapp.storage import AlertStore, RuleStore, StateStore
 from alertsapp.storage import StoreError
@@ -32,7 +32,7 @@ async def test_bootstrap_persists_and_reuses_owned_subscription(tmp_path):
         assert (tmp_path / "layer_subscription.json").stat().st_mode & 0o777 == 0o600
         assert "X-API-Key" in created.calls.last.request.headers
         secret = sync.secret
-        router.get("/v1/subscriptions").mock(return_value=httpx.Response(200, json=[{"id": "sub_1", "url": settings.callback_url}]))
+        router.get("/v1/subscriptions").mock(return_value=httpx.Response(200, json=[{"id": "sub_1", "url": settings.callback_url, "filter": SUBSCRIPTION_FILTER}]))
         await sync.ensure_subscription()
         assert sync.secret == secret
         assert created.call_count == 1
@@ -168,3 +168,120 @@ async def test_backfill_repeated_cursor_fails_without_advancing_watermark(tmp_pa
     with pytest.raises(LayerError, match="repeated a pagination cursor"):
         await sync.backfill()
     assert state.backfill_watermark == original
+
+
+def _sync(tmp_path, router_settings=None):
+    settings = AlertsSettings(data_dir=tmp_path, layer_api_key="layer-key-0123456789", seed_demo_rules=False)
+    client = LayerClient(settings.layer_url, "layer-key-0123456789")
+    engine = AlertEngine(RuleStore(tmp_path / "rules.json"), AlertStore(tmp_path / "alerts.json"), StateStore(tmp_path / "state.json"))
+    return settings, client, LayerSync(settings, client, engine, engine.state, tmp_path / "layer_subscription.json")
+
+
+def _store_old(tmp_path, settings):
+    old = SubscriptionFile("sub_old", settings.callback_url, "old-secret", datetime.now(UTC),
+                           tmp_path / "layer_subscription.json", layer_base_url=settings.layer_url)
+    old.save()
+    return old
+
+
+@pytest.mark.asyncio
+async def test_subscription_filter_includes_vessels(tmp_path):
+    assert "watchlist_vessel" in SUBSCRIPTION_FILTER["type"]
+    settings, client, sync = _sync(tmp_path)
+    with respx.mock(base_url=settings.layer_url) as router:
+        router.get("/v1/subscriptions").mock(return_value=httpx.Response(200, json=[]))
+        created = router.post("/v1/subscriptions").mock(return_value=httpx.Response(201, json={"id": "sub_1"}))
+        await sync.ensure_subscription()
+        assert "watchlist_vessel" in json.loads(created.calls.last.request.content)["filter"]["type"]
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_stale_filter_triggers_recreate(tmp_path):
+    settings, client, sync = _sync(tmp_path)
+    _store_old(tmp_path, settings)
+    sync = LayerSync(settings, client, sync.engine, sync.state, tmp_path / "layer_subscription.json")
+    old_secret = sync.secret
+    calls = []
+    with respx.mock(base_url=settings.layer_url) as router:
+        router.get("/v1/subscriptions").mock(return_value=httpx.Response(200, json=[{
+            "id": "sub_old", "url": settings.callback_url,
+            "filter": {"type": ["airport_disruption", "watchlist_flight"], "min_score": 0}}]))
+        router.post("/v1/subscriptions").mock(side_effect=lambda r: (calls.append("POST"), httpx.Response(201, json={"id": "sub_new"}))[1])
+        router.delete("/v1/subscriptions/sub_old").mock(side_effect=lambda r: (calls.append("DELETE sub_old"), httpx.Response(204))[1])
+        await sync.ensure_subscription()
+    assert calls == ["POST", "DELETE sub_old"]
+    assert sync.subscription_id == "sub_new" and sync.secret != old_secret and sync.connected
+    assert SubscriptionFile.load(tmp_path / "layer_subscription.json").id == "sub_new"
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_recreate_failure_keeps_old_subscription(tmp_path):
+    settings, client, sync = _sync(tmp_path)
+    _store_old(tmp_path, settings)
+    sync = LayerSync(settings, client, sync.engine, sync.state, tmp_path / "layer_subscription.json")
+    before = (tmp_path / "layer_subscription.json").read_bytes()
+    with respx.mock(base_url=settings.layer_url, assert_all_called=False) as router:
+        router.get("/v1/subscriptions").mock(return_value=httpx.Response(200, json=[{
+            "id": "sub_old", "url": settings.callback_url, "filter": {"type": ["airport_disruption"]}}]))
+        router.post("/v1/subscriptions").mock(return_value=httpx.Response(422, json={"detail": {"code": "bad_type", "message": "unknown type"}}))
+        deleted = router.delete("/v1/subscriptions/sub_old").mock(return_value=httpx.Response(204))
+        with pytest.raises(LayerError):
+            await sync.ensure_subscription()
+        assert deleted.call_count == 0
+    assert (tmp_path / "layer_subscription.json").read_bytes() == before
+    assert sync.last_error and "unknown type" in sync.last_error
+    assert sync.secret == "old-secret"
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_current_filter_keeps_subscription(tmp_path):
+    settings, client, sync = _sync(tmp_path)
+    _store_old(tmp_path, settings)
+    sync = LayerSync(settings, client, sync.engine, sync.state, tmp_path / "layer_subscription.json")
+    full = {"type": list(reversed(SUBSCRIPTION_FILTER["type"])), "domain": None, "min_score": 0.0, "airfield": None}
+    with respx.mock(base_url=settings.layer_url, assert_all_called=False) as router:
+        router.get("/v1/subscriptions").mock(return_value=httpx.Response(200, json=[
+            {"id": "sub_old", "url": settings.callback_url, "filter": full}]))
+        post = router.post("/v1/subscriptions").mock(return_value=httpx.Response(201, json={"id": "x"}))
+        delete = router.delete(url__regex=r".*/v1/subscriptions/.*").mock(return_value=httpx.Response(204))
+        await sync.ensure_subscription()
+        assert post.call_count == 0 and delete.call_count == 0
+    assert sync.connected
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_missing_filter_key_is_treated_as_stale(tmp_path):
+    settings, client, sync = _sync(tmp_path)
+    _store_old(tmp_path, settings)
+    sync = LayerSync(settings, client, sync.engine, sync.state, tmp_path / "layer_subscription.json")
+    with respx.mock(base_url=settings.layer_url) as router:
+        router.get("/v1/subscriptions").mock(return_value=httpx.Response(200, json=[
+            {"id": "sub_old", "url": settings.callback_url}]))
+        post = router.post("/v1/subscriptions").mock(return_value=httpx.Response(201, json={"id": "sub_new"}))
+        router.delete("/v1/subscriptions/sub_old").mock(return_value=httpx.Response(204))
+        await sync.ensure_subscription()
+        assert post.call_count == 1
+    assert sync.subscription_id == "sub_new"
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_recreate_does_not_delete_the_new_subscription(tmp_path):
+    settings, client, sync = _sync(tmp_path)
+    _store_old(tmp_path, settings)
+    sync = LayerSync(settings, client, sync.engine, sync.state, tmp_path / "layer_subscription.json")
+    deleted = []
+    with respx.mock(base_url=settings.layer_url) as router:
+        router.get("/v1/subscriptions").mock(return_value=httpx.Response(200, json=[
+            {"id": "sub_old", "url": settings.callback_url, "filter": {"type": ["airport_disruption"]}},
+            {"id": "sub_dup", "url": settings.callback_url, "filter": SUBSCRIPTION_FILTER}]))
+        router.post("/v1/subscriptions").mock(return_value=httpx.Response(201, json={"id": "sub_new"}))
+        router.delete(url__regex=r".*/v1/subscriptions/.*").mock(
+            side_effect=lambda r: (deleted.append(r.url.path.rsplit("/", 1)[1]), httpx.Response(204))[1])
+        await sync.ensure_subscription()
+    assert sorted(deleted) == ["sub_dup", "sub_old"]
+    await client.aclose()

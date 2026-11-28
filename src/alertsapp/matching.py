@@ -38,6 +38,37 @@ def normalize_operator(value: str) -> str:
     return " ".join(value.casefold().split())
 
 
+def normalize_locode(value: str) -> str:
+    """Normalize a UN/LOCODE for comparison."""
+    return value.strip().upper()
+
+
+def normalize_vessel_id(value: str) -> str | None:
+    """Return ``mmsi:<9 digits>`` or ``imo:<7 digits>``, or None when not a valid id."""
+    text = value.strip().casefold()
+    prefix = None
+    for name in ("mmsi", "imo"):
+        if text.startswith(name):
+            prefix = name
+            text = text[len(name):].lstrip(" :-")
+            break
+    digits = text.replace(" ", "")
+    if not (digits.isascii() and digits.isdigit()):
+        return None
+    if len(digits) == 9 and prefix in (None, "mmsi"):
+        return f"mmsi:{digits}"
+    if len(digits) == 7 and prefix in (None, "imo"):
+        return f"imo:{digits}"
+    return None
+
+
+def _imo_digits(value: str) -> str:
+    text = value.strip().casefold()
+    if text.startswith("imo"):
+        text = text[3:]
+    return text.strip(" :-").replace(" ", "")
+
+
 def parse_area(value: str) -> H3Area | BBoxArea:
     """Parse an H3 cell (resolution up to seven) or a geographic bounding box."""
     candidate = value.strip()
@@ -100,6 +131,15 @@ def rule_matches(rule: Rule, event: LayerEvent) -> bool:
             subject.operator is not None
             and normalize_operator(target.value) in normalize_operator(subject.operator)
         )
+    if target.kind == "port":
+        return subject.port is not None and normalize_locode(subject.port) == target.value
+    if target.kind == "vessel":
+        scheme, _, digits = target.value.partition(":")
+        if scheme == "mmsi":
+            return subject.mmsi is not None and subject.mmsi.strip() == digits
+        if scheme == "imo":
+            return subject.imo is not None and _imo_digits(subject.imo) == digits
+        return False
 
     area = parse_area(target.value)
     if isinstance(area, H3Area):

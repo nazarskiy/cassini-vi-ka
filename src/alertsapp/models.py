@@ -111,7 +111,7 @@ class LayerEvent(_LayerIn):
         return _validate_prefixed_ulid(value, "evt_", "event id")
 
 
-TargetKind = Literal["airfield", "aircraft", "operator", "area"]
+TargetKind = Literal["airfield", "aircraft", "operator", "area", "port", "vessel"]
 Channel = Literal["feed", "slack"]
 
 
@@ -146,6 +146,17 @@ class Target(BaseModel):
             value = normalize_operator(value)
             if len(value) < 3:
                 raise ValueError("operator must contain at least three characters")
+        elif kind == "port":
+            value = value.upper()
+            if not re.fullmatch(r"[A-Z]{2}[A-Z0-9]{3}", value):
+                raise ValueError("port must be a five-character UN/LOCODE")
+        elif kind == "vessel":
+            from .matching import normalize_vessel_id
+
+            normalized_vessel = normalize_vessel_id(value)
+            if normalized_vessel is None:
+                raise ValueError("vessel must be a 9-digit MMSI or a 7-digit IMO number")
+            value = normalized_vessel
         elif kind == "area":
             from .matching import parse_area
 

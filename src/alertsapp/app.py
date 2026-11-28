@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi import Body, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
@@ -20,6 +20,7 @@ from .matching import matching_rules
 from .models import Alert, AlertsPage, Rule, RuleCreate, StatusOut
 from .notify import AlertBroker, SlackNotifier, sse_frames
 from .seed import seed_demo_rules
+from .sites import AIRFIELD_ID, LOCODE_ID, AirfieldAdd, PortAdd, merge_overview, to_layer_body
 from .settings import AlertsSettings
 from .signature import verify_signature
 from .storage import AlertStore, RuleLimitError, RuleStore, StateStore, StoreError
@@ -35,6 +36,16 @@ def _err(status: int, code: str, message: str) -> HTTPException:
     return HTTPException(status, {"code": code, "message": message})
 
 
+def _site_error(exc: Exception) -> HTTPException:
+    """Map a layer failure on a site write to our own error body."""
+    if isinstance(exc, LayerNotFound):
+        return _err(404, exc.code or "site_not_found", exc.message or "site not found")
+    if isinstance(exc, LayerRejected):
+        status = exc.status_code if exc.status_code in (409, 422) else 502
+        return _err(status, exc.code or "layer_rejected", exc.message or "layer rejected the request")
+    return _err(502, "layer_unavailable", "layer is unavailable")
+
+
 def create_app(
     settings: AlertsSettings | None = None,
     *,
@@ -47,7 +58,7 @@ def create_app(
     alerts = AlertStore(settings.data_dir / "alerts.json")
     state = StateStore(settings.data_dir / "state.json")
     if settings.seed_demo_rules:
-        seed_demo_rules(rules)
+        seed_demo_rules(rules, settings.data_dir / "seeded_rules.json")
     broker = AlertBroker()
     slack = SlackNotifier(settings.slack_webhook_url.get_secret_value()) if settings.slack_webhook_url else None
     key = settings.layer_api_key.get_secret_value() if settings.layer_api_key else None
@@ -249,6 +260,75 @@ def create_app(
         result = engine.handle_event(body["event"], source="webhook")
         status_value = {"processed": "processed", "duplicate": "duplicate", "invalid": "ignored"}[result.status]
         return {"status": status_value, "alerts": len(result.alerts)}
+
+    def site_kind(kind: str) -> str:
+        if kind not in ("airfields", "ports"):
+            raise _err(404, "unknown_site_kind", "unknown site kind")
+        return kind
+
+    @app.get("/api/sites/overview")
+    async def sites_overview():
+        airfields, ports, status = await asyncio.gather(
+            layer.list_sites("airfields"), layer.list_sites("ports"), layer.layer_status(),
+            return_exceptions=True)
+        for failure in (airfields, ports):
+            if isinstance(failure, LayerRejected):
+                raise _err(502, "layer_rejected", "layer rejected sites request")
+            if isinstance(failure, BaseException):
+                if isinstance(failure, asyncio.CancelledError):
+                    raise failure
+                raise _err(502, "layer_unavailable", "layer is unavailable")
+        if isinstance(status, asyncio.CancelledError):
+            raise status
+        status_error = None
+        if isinstance(status, BaseException):
+            status_error = "status unavailable"
+            status = None
+        return merge_overview(airfields, ports, status, status_error)
+
+    @app.get("/api/sites/catalog/{kind}")
+    async def sites_catalog(
+        kind: str,
+        q: str | None = Query(None, max_length=60),
+        country: str | None = Query(None, min_length=2, max_length=2),
+        limit: int = Query(20, ge=1, le=50),
+    ):
+        site_kind(kind)
+        try:
+            return await layer.site_catalog(kind, q=q, country=country, limit=limit)
+        except LayerRejected as exc:
+            raise _site_error(exc) from exc
+        except LayerNotFound as exc:
+            raise _err(502, "layer_rejected", "layer has no catalog for this kind") from exc
+        except LayerUnavailable as exc:
+            raise _err(502, "layer_unavailable", "layer is unavailable") from exc
+
+    @app.post("/api/sites/{kind}", status_code=201)
+    async def add_site(kind: str, payload: dict[str, Any] = Body(...)):
+        site_kind(kind)
+        model_cls = AirfieldAdd if kind == "airfields" else PortAdd
+        try:
+            model = model_cls.model_validate(payload)
+        except ValidationError as exc:
+            first = exc.errors(include_url=False, include_context=False, include_input=False)
+            raise HTTPException(422, [{"loc": list(e["loc"]), "msg": e["msg"], "type": e["type"]} for e in first]) from exc
+        try:
+            return await layer.add_site(kind, to_layer_body(model))
+        except LayerError as exc:
+            raise _site_error(exc) from exc
+
+    @app.delete("/api/sites/{kind}/{ident}", status_code=204)
+    async def remove_site(kind: str, ident: str):
+        site_kind(kind)
+        pattern = AIRFIELD_ID if kind == "airfields" else LOCODE_ID
+        ident = ident.upper()
+        if not pattern.fullmatch(ident):
+            raise _err(404, "site_not_found", "site not found")
+        try:
+            await layer.remove_site(kind, ident)
+        except LayerError as exc:
+            raise _site_error(exc) from exc
+        return Response(status_code=204)
 
     static_dir = Path(__file__).parent / "static"
     if static_dir.is_dir():

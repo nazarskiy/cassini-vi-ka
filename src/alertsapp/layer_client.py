@@ -2,7 +2,8 @@
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Mapping, Sequence
+from typing import Any, Literal, Mapping, Sequence
+from urllib.parse import quote
 
 import httpx
 
@@ -18,17 +19,19 @@ class LayerUnavailable(LayerError):
 class LayerRejected(LayerError):
     """Layer rejected a request with a client error."""
 
-    def __init__(self, status_code: int, code: str | None = None) -> None:
+    def __init__(self, status_code: int, code: str | None = None, message: str | None = None) -> None:
         self.status_code = status_code
         self.code = code
+        self.message = message
         super().__init__(f"layer rejected request ({status_code})")
 
 
 class LayerNotFound(LayerError):
     """Requested layer resource was not found."""
 
-    def __init__(self, code: str | None = None) -> None:
+    def __init__(self, code: str | None = None, message: str | None = None) -> None:
         self.code = code
+        self.message = message
         super().__init__(code or "layer resource not found")
 
 
@@ -77,17 +80,24 @@ class LayerClient:
         if response.is_success:
             return None
         code = None
+        message = None
         try:
             detail = response.json().get("detail")
-            if isinstance(detail, dict) and isinstance(detail.get("code"), str):
-                code = detail["code"]
+            if isinstance(detail, dict):
+                if isinstance(detail.get("code"), str):
+                    code = detail["code"]
+                if isinstance(detail.get("message"), str):
+                    message = detail["message"][:200]
+            elif isinstance(detail, list) and detail and isinstance(detail[0], dict):
+                if isinstance(detail[0].get("msg"), str):
+                    message = detail[0]["msg"][:200]
         except (ValueError, AttributeError):
             pass
         if response.status_code >= 500:
             return LayerUnavailable(f"layer server error ({response.status_code})")
         if response.status_code == 404:
-            return LayerNotFound(code)
-        return LayerRejected(response.status_code, code)
+            return LayerNotFound(code, message)
+        return LayerRejected(response.status_code, code, message)
 
     async def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
         try:
@@ -149,4 +159,32 @@ class LayerClient:
 
     async def health(self) -> dict[str, Any]:
         response = await self._request("GET", "/v1/health")
+        return response.json()
+
+    async def list_sites(self, kind: Literal["airfields", "ports"]) -> list[dict[str, Any]]:
+        response = await self._request("GET", f"/v1/{kind}")
+        body = response.json()
+        return body if isinstance(body, list) else body.get("items", [])
+
+    async def site_catalog(
+        self, kind: Literal["airfields", "ports"], *, q: str | None, country: str | None, limit: int
+    ) -> list[dict[str, Any]]:
+        params: dict[str, str] = {"limit": str(limit)}
+        if q:
+            params["q"] = q
+        if country:
+            params["country"] = country
+        response = await self._request("GET", f"/v1/{kind}/catalog", params=params)
+        body = response.json()
+        return body if isinstance(body, list) else body.get("items", [])
+
+    async def add_site(self, kind: Literal["airfields", "ports"], body: Mapping[str, Any]) -> dict[str, Any]:
+        response = await self._request("POST", f"/v1/{kind}", json=dict(body))
+        return response.json()
+
+    async def remove_site(self, kind: Literal["airfields", "ports"], ident: str) -> None:
+        await self._request("DELETE", f"/v1/{kind}/{quote(ident, safe='')}")
+
+    async def layer_status(self) -> dict[str, Any]:
+        response = await self._request("GET", "/v1/status")
         return response.json()

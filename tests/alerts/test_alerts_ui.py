@@ -108,3 +108,15 @@ def test_ui_demo_fixture_exercises_evidence_views(tmp_path):
                 response = client.get(f"/api/alerts/{aid}/evidence/{ev_id}")
                 assert response.status_code == 200 and response.content == raw
                 assert response.headers["X-Sha256"] == hashlib.sha256(raw).hexdigest()
+
+
+def test_board_static_assets_and_markup(tmp_path):
+    app = create_app(AlertsSettings(data_dir=tmp_path, seed_demo_rules=False), start_sync=False)
+    with TestClient(app) as client:
+        page = client.get("/")
+        assert page.status_code == 200
+        for needle in ('id="boardPane"', 'id="viewBoard"', '/board-helpers.js', '/board.js'):
+            assert needle in page.text
+        assert page.text.index("/board-helpers.js") < page.text.index("/board.js") < page.text.index("/app.js")
+        for path in ("/board.js", "/board-helpers.js"):
+            assert client.get(path).status_code == 200
