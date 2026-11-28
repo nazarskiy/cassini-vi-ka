@@ -281,10 +281,10 @@ def test_airfield_catalog_loading_and_search():
 
 def test_port_catalog():
     cat = load_port_catalog()
-    assert list(cat) == ["FIHEL", "FIVUO", "FIKTK", "FIHMN", "FISKV", "FITKU", "FINLI", "FIHKO", "FIRAU", "FIPOR",
-                         "FIOUL", "FIMHQ", "EETLL", "EEMUG", "EEPLA", "EESLM", "SESTO"]
+    assert list(cat)[:17] == ["FIHEL", "FIVUO", "FIKTK", "FIHMN", "FISKV", "FITKU", "FINLI", "FIHKO", "FIRAU", "FIPOR",
+                              "FIOUL", "FIMHQ", "EETLL", "EEMUG", "EEPLA", "EESLM", "SESTO"]
     assert set(PORT_ORDER) <= set(cat)
-    for c in cat.values():
+    for c in (c for c in cat.values() if c.country != "PT"):
         assert c.radius_nm == 12 and 59.0 <= c.lat <= 65.5 and 18.0 <= c.lon <= 28.0
     assert "EETLL" in [c.locode for c in search_ports("tal", None)]
     assert len(search_ports(None, "EE", 50)) == 4

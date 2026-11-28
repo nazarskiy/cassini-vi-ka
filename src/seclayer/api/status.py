@@ -17,6 +17,7 @@ from seclayer.api.baseline_source import default_baseline_source
 from seclayer.detectors.port_status import NOW_WINDOW, port_status
 from seclayer.detectors.watchlist_vessel import haversine_nm_expr
 from seclayer.filters import EventFilter
+from seclayer.ingest.ais import aisstream as aisstream_status
 from seclayer.ingest.ais import status as ais_status
 from seclayer.ingest.ais.writer import read_static, scan_vessel_states
 from seclayer.ingest.status import read_status as read_adsb_status
@@ -29,6 +30,7 @@ log = logging.getLogger(__name__)
 STATUS_TTL_S = 10.0
 _AIRCRAFT_WINDOW = timedelta(seconds=120)
 _AIS_STALE = timedelta(minutes=5)
+_AISSTREAM_STALE = timedelta(minutes=5)
 
 
 class FeedOut(BaseModel):
@@ -93,6 +95,22 @@ def _ais_feed(data_dir, runner, now: datetime) -> FeedOut:
     if st is None:
         return FeedOut(name="digitraffic", domain="maritime", last_ok_at=None, last_error="no status yet")
     return FeedOut(name="digitraffic", domain="maritime", last_ok_at=st.locations.last_ok_at, last_error=st.last_error)
+
+
+def _aisstream_feed(data_dir, runner, now: datetime) -> FeedOut | None:
+    """Entry iff the runner has an AisStreamIngest; without a runner iff the status file exists."""
+    st = aisstream_status.read_status(data_dir)
+    if runner is not None:
+        if getattr(runner, "aisstream", None) is None:
+            return None
+        if st is None:
+            return FeedOut(name="aisstream", domain="maritime", last_ok_at=None, last_error="no status yet")
+        stale = now - st.updated_at > _AISSTREAM_STALE
+        return FeedOut(name="aisstream", domain="maritime", last_ok_at=st.last_ok_at,
+                       last_error="aisstream not running" if stale else st.last_error)
+    if st is None:
+        return None
+    return FeedOut(name="aisstream", domain="maritime", last_ok_at=st.last_ok_at, last_error=st.last_error)
 
 
 def _aircraft_counts(data_dir, airfields, now: datetime) -> dict[str, int | None]:
@@ -161,6 +179,9 @@ def build_status(state, now: datetime | None = None) -> StatusOut:
     runner = getattr(state, "live_runner", None)
     airfields, ports = registry.list_airfields(), registry.list_ports()
     feeds = [_adsb_feed(data_dir), _ais_feed(data_dir, runner, now)]
+    aisstream_feed = _aisstream_feed(data_dir, runner, now)
+    if aisstream_feed is not None:
+        feeds.append(aisstream_feed)
 
     polls: dict = {}
     poll_fn = getattr(runner, "airfield_poll_status", None)

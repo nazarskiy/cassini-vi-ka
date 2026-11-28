@@ -8,7 +8,7 @@ import logging
 import re
 import threading
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -43,6 +43,7 @@ from seclayer.ingest.ais.settings import AisSettings
 from seclayer.ingest.poller import Clock, LivePoller, SystemClock
 from seclayer.ingest.providers import Point, ReadsbProvider, build_providers
 from seclayer.ingest.settings import IngestSettings
+from seclayer.ingest.ais.aisstream import AisStreamIngest, aisstream_enabled, resolve_api_key
 from seclayer.live_maritime import MaritimeLoop
 from seclayer.sites import (
     AIRFIELD_RADIUS_RANGE,
@@ -96,7 +97,8 @@ class LiveRunner:
     def __init__(self, settings: Settings, ingest_settings: IngestSettings, config: LiveRunnerConfig,
                  *, providers: Sequence[ReadsbProvider] | None = None, clock: Clock | None = None,
                  registry: SiteRegistry | None = None, ais_settings: AisSettings | None = None,
-                 ais_client: httpx.Client | None = None) -> None:
+                 ais_client: httpx.Client | None = None,
+                 aisstream_factory: Callable[..., AisStreamIngest] | None = None) -> None:
         self._registry = registry if registry is not None else SiteRegistry.from_settings(settings)
         fields = tuple(str(x).upper() for x in config.airfields)
         if len(set(fields)) != len(fields):
@@ -138,6 +140,8 @@ class LiveRunner:
         self._ais_settings = ais_settings
         self._ais_client = ais_client
         self._maritime: MaritimeLoop | None = None
+        self._aisstream_factory = aisstream_factory
+        self.aisstream: AisStreamIngest | None = None
         self.settings, self.ingest_settings = settings, ingest_settings
         self.config = config
         self.interval_s = interval
@@ -246,6 +250,16 @@ class LiveRunner:
             except Exception:
                 log.exception("maritime loop failed to start; aircraft runner continues")
                 self._maritime = None
+            if aisstream_enabled():  # key in the process environment only; off without it
+                try:
+                    factory = self._aisstream_factory or (
+                        lambda **kw: AisStreamIngest(api_key=resolve_api_key() or "", **kw))
+                    self.aisstream = factory(registry=self._registry, data_dir=self.settings.data_dir,
+                                             stop=self._stop)
+                    self.aisstream.start()
+                except Exception as exc:  # noqa: BLE001
+                    log.error("aisstream failed to start (%s); continuing without it", type(exc).__name__)
+                    self.aisstream = None
 
     def close(self) -> None:
         self._stop.set()
@@ -261,6 +275,12 @@ class LiveRunner:
                 log.error("AIS thread shutdown timed out")
             else:
                 self._maritime = None
+        aisstream = self.aisstream
+        if aisstream is not None:
+            if not aisstream.join(10.0):
+                log.error("aisstream thread shutdown timed out")
+            else:
+                self.aisstream = None
         if thread is not None and not thread.is_alive():
             self._thread = None
 

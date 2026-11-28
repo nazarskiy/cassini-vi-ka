@@ -51,7 +51,8 @@ from seclayer.watchlist.vessels import (
 DETECTOR_NAME, DETECTOR_VERSION = "watchlist_vessel", "0.1"
 SYNTHETIC_RUN_PREFIX, SYNTHETIC_SOURCE, SYNTHETIC_SUMMARY_PREFIX = "synthetic-", "synthetic-replay", "SYNTHETIC: "
 EARTH_RADIUS_NM = 3440.065
-SOURCE_LICENSES: dict[str, str] = {"digitraffic": "CC BY 4.0", "synthetic-replay": "synthetic"}
+SOURCE_LICENSES: dict[str, str] = {"digitraffic": "CC BY 4.0", "synthetic-replay": "synthetic",
+    "aisstream": "AISStream.io terms of use (free API key)"}
 OPENSANCTIONS_SOURCE = "opensanctions-maritime"
 MAX_TRACK_POINTS_DEFAULT = MAX_POINTS_PER_TRACK
 NM_PER_DEG = 60.04

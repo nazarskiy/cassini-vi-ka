@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -23,3 +24,6 @@ class AisSettings(BaseSettings):
     use_from: bool = True  # incremental `from` query on /locations
     from_overlap_s: float = 120.0  # re-request this much before the newest seen t (safety margin)
     retry_after_cap_s: float = 900.0
+
+    # AISStream.io key (T33): read from the environment or .env; SecretStr keeps it out of repr. Empty = unset.
+    aisstream_api_key: SecretStr | None = Field(default=None, validation_alias="AISSTREAM_API_KEY", repr=False)

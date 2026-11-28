@@ -16,7 +16,7 @@ from .client import AisHttpError, DigitrafficClient, make_client
 from .normalize import normalize_locations, normalize_vessels
 from .settings import AisSettings
 from .status import AisStatus, EndpointStatus, write_status
-from .writer import merge_static, read_static, write_positions_atomic, write_static_atomic
+from .writer import read_static, update_static, write_positions_atomic
 
 log = logging.getLogger(__name__)
 EVICT_AFTER_US = 3600 * 1_000_000
@@ -164,8 +164,7 @@ class AisPoller:
             new, stats = normalize_vessels(payload)
             if stats.dropped:
                 log.info("AIS vessels: dropped %d of %d entries", stats.dropped, stats.rows_in)
-            merged = merge_static(self._static, new)
-            write_static_atomic(merged, self.data_dir)
+            merged = update_static(self.data_dir, new)  # under STATIC_LOCK; _static is only a cache
             n = merged.height
             with self._lock:
                 self._static = merged

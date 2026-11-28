@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -136,3 +137,18 @@ def write_static_atomic(df: pl.DataFrame, data_dir: Path) -> Path:
     final.parent.mkdir(parents=True, exist_ok=True)
     _write_parquet_atomic(df.select(list(STATIC_SCHEMA)).cast(STATIC_SCHEMA), final)
     return final
+
+
+STATIC_LOCK = threading.Lock()
+
+
+def update_static(data_dir: Path, new: pl.DataFrame) -> pl.DataFrame:
+    """Under STATIC_LOCK: read_static, merge_static(old, new), write_static_atomic; returns the merged table.
+    An empty `new` writes nothing (the current table is returned)."""
+    with STATIC_LOCK:
+        old = read_static(data_dir)
+        if new.is_empty():
+            return old
+        merged = merge_static(old, new)
+        write_static_atomic(merged, data_dir)
+        return merged

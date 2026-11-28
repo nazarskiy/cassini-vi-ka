@@ -8,6 +8,7 @@ import pytest
 
 from conftest import BASE, LOCATIONS, VESSELS, FakeClock
 from seclayer.ingest.ais import poller as poller_mod
+from seclayer.ingest.ais import writer as writer_mod
 from seclayer.ingest.ais.client import make_client
 from seclayer.ingest.ais.poller import AisPoller
 from seclayer.ingest.ais.settings import AisSettings
@@ -226,7 +227,7 @@ def test_static_write_failure_keeps_old_table(mkpoller, server, monkeypatch, tmp
     def boom(*a, **k):
         raise OSError("disk")
 
-    monkeypatch.setattr(poller_mod, "write_static_atomic", boom)
+    monkeypatch.setattr(writer_mod, "write_static_atomic", boom)
     p.poll_static()
     assert p.status().vessels.failed == 1
     assert "CHANGED" not in p._static["destination"].to_list()
