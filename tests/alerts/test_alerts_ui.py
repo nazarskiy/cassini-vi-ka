@@ -20,7 +20,7 @@ def test_ui_root_serves_static_entrypoint(tmp_path):
     app = create_app(AlertsSettings(data_dir=tmp_path, seed_demo_rules=False), start_sync=False)
     with TestClient(app) as client:
         root = client.get("/")
-        assert root.status_code == 200 and "Air Ops" in root.text
+        assert root.status_code == 200 and "SECLAYER" in root.text
         for asset in ("/styles.css", "/app.js"):
             response = client.get(asset)
             assert response.status_code == 200
@@ -120,3 +120,40 @@ def test_board_static_assets_and_markup(tmp_path):
         assert page.text.index("/board-helpers.js") < page.text.index("/board.js") < page.text.index("/app.js")
         for path in ("/board.js", "/board-helpers.js"):
             assert client.get(path).status_code == 200
+
+
+def _get(tmp_path, path):
+    app = create_app(AlertsSettings(data_dir=tmp_path, seed_demo_rules=False), start_sync=False)
+    with TestClient(app) as client:
+        response = client.get(path)
+        assert response.status_code == 200
+        return response.text
+
+
+def test_branding_neutral(tmp_path):
+    text = _get(tmp_path, "/")
+    assert "SECLAYER" in text and "Air &amp; Maritime alerts" in text
+    assert "AIR OPS" not in text
+
+
+def test_styles_sticky_board(tmp_path):
+    css = _get(tmp_path, "/styles.css")
+    assert "position:sticky" in css[css.index(".board-map-col{"):].split("}")[0]
+    assert "overflow-y:auto" in css[css.index(".board-list-col{"):].split("}")[0]
+    assert "min-width:0" in css[css.index(".board-list-col{"):].split("}")[0]
+
+
+def test_app_js_groups_and_clears_loading(tmp_path):
+    js = _get(tmp_path, "/app.js")
+    assert "groupAlertsByEvent" in js and "new_ids" in js
+    start = js.index("async function viewEvidence")
+    end = js.index("function renderEvidenceObject")
+    body = js[start:end]
+    assert body.count("content.replaceChildren()") == 1
+    assert body.index("content.replaceChildren()") < body.index("renderEvidenceObject(")
+    assert "groupAlertsByEvent" in _get(tmp_path, "/board-helpers.js")
+
+
+def test_flag_chip_markup(tmp_path):
+    assert "flag-pill" in _get(tmp_path, "/app.js")
+    assert ".flag-pill" in _get(tmp_path, "/styles.css")

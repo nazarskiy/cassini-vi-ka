@@ -76,7 +76,7 @@
     var h1 = el('h1', null, 'Monitoring board'); h1.id = 'boardTitle'; head.append(h1);
 
     var grid = el('div', 'board-grid');
-    var left = el('div', 'board-left'), right = el('div', 'board-right');
+    var left = el('div', 'board-left board-map-col'), right = el('div', 'board-right board-list-col');
 
     var bar = el('div', 'board-toolbar');
     var refresh = el('button', 'button', 'Refresh'); refresh.type = 'button'; refresh.id = 'boardRefresh';
@@ -275,6 +275,10 @@
       var dot = el('span', 'site-dot ' + state); dot.style.background = H.STATE_COLORS[state]; dot.setAttribute('aria-hidden', 'true');
       l1.append(dot, el('span', 'site-state', H.STATE_LABELS[state]), el('span', 'mono site-id', id), el('span', 'site-name', site.name || ''), el('span', 'site-source', site.source || ''));
       btn.append(l1);
+      var rm = el('button', 'button quiet remove-site', st.pendingRemove === key ? 'Confirm remove' : 'Remove'); rm.type = 'button';
+      rm.dataset.key = key; rm.dataset.role = 'remove';
+      rm.setAttribute('aria-label', st.pendingRemove === key ? 'Confirm: stop monitoring ' + id : 'Stop monitoring ' + id);
+      rm.addEventListener('click', function () { removeClick(kind, id, key); });
       var line2 = el('div', 'site-line2');
       if (!s) line2.textContent = st.overview.status_error ? 'Live status unavailable' : 'Waiting for first poll';
       else line2.textContent = kind === 'airfields' ? H.formatAirfieldLine(s) : H.formatPortLine(s);
@@ -293,12 +297,9 @@
         open.addEventListener('click', function () { window.Board.hide(); if (window.AlertsFeed) window.AlertsFeed.setSiteFilter(id); });
         tools.append(open);
       }
-      var rm = el('button', 'button quiet remove-site', st.pendingRemove === key ? 'Confirm remove' : 'Remove'); rm.type = 'button';
-      rm.dataset.key = key; rm.dataset.role = 'remove';
-      rm.setAttribute('aria-label', st.pendingRemove === key ? 'Confirm: stop monitoring ' + id : 'Stop monitoring ' + id);
-      rm.addEventListener('click', function () { removeClick(kind, id, key); });
-      tools.append(rm);
-      item.append(btn, tools);
+      var head = el('div', 'site-head'); head.append(btn, rm);
+      item.append(head);
+      if (tools.children.length) item.append(tools);
       var err = st.rowErrors.get(key);
       if (err) { var p = el('p', 'error', err); p.setAttribute('role', 'alert'); item.append(p); }
       host.append(item);
@@ -450,6 +451,7 @@
     var c = st.canvas; if (!c || !st.overview) return;
     var sites = allSites(), airs = sites.filter(function (x) { return x.kind === 'airfields'; }).length;
     c.width = Math.max(320, c.parentElement ? c.parentElement.clientWidth : 640);
+    c.height = Math.max(240, c.clientHeight || 420);
     c.setAttribute('role', 'img'); c.setAttribute('aria-label', 'Schematic map of ' + airs + ' airfields and ' + (sites.length - airs) + ' ports');
     var ctx = c.getContext('2d'), W = c.width, Hh = c.height;
     ctx.clearRect(0, 0, W, Hh);

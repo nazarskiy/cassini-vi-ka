@@ -45,6 +45,7 @@
     var status = site && site.status ? site.status : null;
     if (!status) return statusError ? 'unknown' : 'no_baseline';
     if (isNum(status.events_24h) && status.events_24h > 0) return 'alert';
+    if ((kind === 'ports' || kind === 'port') && Array.isArray(status.watchlisted_now) && status.watchlisted_now.length) return 'alert';
     if ((kind === 'airfields' || kind === 'airfield') && status.baseline_status === 'no_baseline') return 'no_baseline';
     return 'ok';
   }
@@ -187,12 +188,36 @@
     return s.airfield === id || s.port === id;
   }
 
+  // Group alerts sharing an event id into one feed row. Pure, no DOM.
+  function groupAlertsByEvent(alerts) {
+    var groups = [], byKey = {};
+    (Array.isArray(alerts) ? alerts : []).forEach(function (a) {
+      if (!a) return;
+      var key = a.event_id || (a.event && a.event.id) || ('alert:' + a.id);
+      var g = byKey[key];
+      if (!g) { g = byKey[key] = { event_id: key, alerts: [] }; groups.push(g); }
+      g.alerts.push(a);
+    });
+    groups.forEach(function (g) {
+      g.alerts.sort(function (x, y) { return String(x.id) < String(y.id) ? -1 : String(x.id) > String(y.id) ? 1 : 0; });
+      g.primary = g.alerts[0];
+      g.new_ids = g.alerts.filter(function (a) { return a.status === 'new'; }).map(function (a) { return a.id; });
+      g.status = g.new_ids.length ? 'new' : 'ack';
+      g.rule_names = [];
+      g.alerts.forEach(function (a) { if (a.rule_name && g.rule_names.indexOf(a.rule_name) < 0) g.rule_names.push(a.rule_name); });
+      var ev = g.primary.event || {}, t = Date.parse((ev.time && ev.time.detected_at) || g.primary.created_at);
+      g.sort_key = isNaN(t) ? 0 : t;
+    });
+    groups.sort(function (x, y) { return y.sort_key - x.sort_key; });
+    return groups;
+  }
+
   var api = {
     AIRFIELD_ID: AIRFIELD_ID, LOCODE: LOCODE, STATE_COLORS: STATE_COLORS, STATE_LABELS: STATE_LABELS,
     fmtNum: fmtNum, fmtAge: fmtAge, siteState: siteState, formatAirfieldLine: formatAirfieldLine,
     formatPortLine: formatPortLine, formatWatchlisted: formatWatchlisted, validateCustomSite: validateCustomSite,
     projectSites: projectSites, nmToPixels: nmToPixels, gridStep: gridStep, describeWatchlistHit: describeWatchlistHit,
-    alertMatchesSite: alertMatchesSite, siteId: siteId
+    alertMatchesSite: alertMatchesSite, siteId: siteId, groupAlertsByEvent: groupAlertsByEvent
   };
   root.BoardHelpers = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

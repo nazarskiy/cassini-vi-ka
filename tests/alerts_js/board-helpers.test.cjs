@@ -115,3 +115,62 @@ test("alertMatchesSite", () => {
   assert.ok(!H.alertMatchesSite({}, "FIHEL"));
   assert.ok(!H.alertMatchesSite(a({}), null));
 });
+
+test("siteState port watchlisted_now with events_24h 0 -> alert", () => {
+  const feeds = [okFeed("air"), okFeed("maritime")];
+  assert.equal(H.siteState(port({ events_24h: 0, watchlisted_now: [{ mmsi: "273000000" }] }), "ports", feeds, NOW), "alert");
+});
+test("siteState port watchlisted_now empty / null / missing -> ok", () => {
+  const feeds = [okFeed("air"), okFeed("maritime")];
+  for (const w of [[], null, undefined, "x"]) {
+    assert.equal(H.siteState(port({ events_24h: 0, watchlisted_now: w }), "ports", feeds, NOW), "ok");
+  }
+});
+test("siteState port watchlisted + feed down -> down", () => {
+  const feeds = [okFeed("air"), badFeed("maritime")];
+  assert.equal(H.siteState(port({ events_24h: 0, watchlisted_now: [{ mmsi: "1" }] }), "ports", feeds, NOW), "down");
+});
+test("siteState airfield with watchlisted_now ignored -> ok", () => {
+  const feeds = [okFeed("air"), okFeed("maritime")];
+  assert.equal(H.siteState(af({ events_24h: 0, baseline_status: "ok", watchlisted_now: [{ mmsi: "1" }] }), "airfields", feeds, NOW), "ok");
+});
+
+const al = (id, event_id, status, rule, detected, extra = {}) =>
+  ({ id, event_id, status, rule_name: rule, created_at: "2026-11-28T10:00:00Z", event: { time: { detected_at: detected } }, ...extra });
+
+test("groupAlertsByEvent two rules one event -> one group", () => {
+  const g = H.groupAlertsByEvent([
+    al("alr_B", "evt_1", "new", "Helsinki port activity", "2026-11-28T12:00:00Z"),
+    al("alr_A", "evt_1", "new", "Watchlist vessel at any monitored port", "2026-11-28T12:00:00Z")]);
+  assert.equal(g.length, 1);
+  assert.equal(g[0].primary.id, "alr_A");
+  assert.deepEqual(g[0].alerts.map((a) => a.id), ["alr_A", "alr_B"]);
+  assert.equal(g[0].rule_names.length, 2);
+  assert.deepEqual(g[0].new_ids, ["alr_A", "alr_B"]);
+  assert.equal(g[0].status, "new");
+});
+test("groupAlertsByEvent mixed new/ack -> status new, new_ids only the new one", () => {
+  const g = H.groupAlertsByEvent([al("alr_A", "evt_1", "ack", "R1", "2026-11-28T12:00:00Z"), al("alr_B", "evt_1", "new", "R2", "2026-11-28T12:00:00Z")]);
+  assert.equal(g[0].status, "new");
+  assert.deepEqual(g[0].new_ids, ["alr_B"]);
+});
+test("groupAlertsByEvent all ack -> status ack, new_ids empty", () => {
+  const g = H.groupAlertsByEvent([al("alr_A", "evt_1", "ack", "R1", "2026-11-28T12:00:00Z"), al("alr_B", "evt_1", "ack", "R1", "2026-11-28T12:00:00Z")]);
+  assert.equal(g[0].status, "ack");
+  assert.deepEqual(g[0].new_ids, []);
+  assert.deepEqual(g[0].rule_names, ["R1"]);
+});
+test("groupAlertsByEvent sorts groups newest first; alerts inside oldest id first", () => {
+  const g = H.groupAlertsByEvent([
+    al("alr_3", "evt_old", "new", "R", "2026-11-28T08:00:00Z"),
+    al("alr_2", "evt_new", "new", "R", "2026-11-28T12:00:00Z"),
+    al("alr_1", "evt_new", "new", "R2", "2026-11-28T12:00:00Z")]);
+  assert.deepEqual(g.map((x) => x.event_id), ["evt_new", "evt_old"]);
+  assert.deepEqual(g[0].alerts.map((a) => a.id), ["alr_1", "alr_2"]);
+  assert.equal(g[0].sort_key, Date.parse("2026-11-28T12:00:00Z"));
+});
+test("groupAlertsByEvent missing event_id -> own group; empty -> []", () => {
+  const g = H.groupAlertsByEvent([al("alr_1", undefined, "new", "R", "2026-11-28T12:00:00Z"), al("alr_2", undefined, "new", "R", "2026-11-28T12:00:00Z")]);
+  assert.equal(g.length, 2);
+  assert.deepEqual(H.groupAlertsByEvent([]), []);
+});

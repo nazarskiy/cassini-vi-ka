@@ -2,11 +2,11 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light"><title>Air Ops · Alerts</title>
+  <meta name="color-scheme" content="light"><title>SECLAYER · Air &amp; Maritime alerts</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <header class="topbar"><a class="brand" href="/" aria-label="Air Ops alerts home"><span class="mark">A</span><span>AIR OPS <small>INTELLIGENCE</small></span></a><div class="topmeta"><nav class="views" aria-label="Views"><button id="viewFeed" class="view-tab active" aria-pressed="true">Alerts</button><button id="viewBoard" class="view-tab" aria-pressed="false">Monitoring</button></nav><span id="connection" class="connection" role="status"><i></i> Connecting</span><button class="button quiet" id="sync">↻ <span>Sync now</span></button><button class="button quiet" id="rulesToggle">Rules</button></div></header>
+  <header class="topbar"><a class="brand" href="/" aria-label="SECLAYER alerts home"><span class="mark">S</span><span>SECLAYER <small>AIR &amp; MARITIME ALERTS</small></span></a><div class="topmeta"><nav class="views" aria-label="Views"><button id="viewFeed" class="view-tab active" aria-pressed="true">Alerts</button><button id="viewBoard" class="view-tab" aria-pressed="false">Monitoring</button></nav><span id="connection" class="connection" role="status"><i></i> Connecting</span><button class="button quiet" id="sync">↻ <span>Sync now</span></button><button class="button quiet" id="rulesToggle">Rules</button></div></header>
   <main id="main"><section class="feed-pane" id="feedPane" aria-labelledby="feedTitle"><div class="pane-head"><div><div class="eyebrow">LIVE MONITOR</div><h1 id="feedTitle">Alert feed <span id="newBadge" class="badge">0 new</span></h1></div><div class="filters" role="group" aria-label="Filter alerts"><button class="filter active" data-filter="new">New</button><button class="filter" data-filter="all">All</button></div></div><div id="feedNotice" class="notice" role="status" aria-live="polite"></div><div id="siteChip" hidden></div><div id="alertList" class="alert-list" aria-label="Alerts"></div><button id="loadMore" class="button more" hidden>Load older alerts</button></section>
   <section class="detail-pane" id="detailPane" aria-labelledby="detailTitle"><div class="detail-empty"><span class="empty-glyph">⌁</span><h2 id="detailTitle">Select an alert</h2><p>Choose an item from the feed to inspect its event and evidence.</p></div><article id="detail" hidden></article></section></main>
   <section id="boardPane" class="board-pane" hidden aria-labelledby="boardTitle"></section>

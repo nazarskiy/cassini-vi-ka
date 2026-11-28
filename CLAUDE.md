@@ -44,7 +44,8 @@ On top of it, build a **watchlist-alerts app** that uses only the layer's public
   - Real AIS snapshot: 12 nm port zones gave 0 listed vessels inside; 30 nm approach zones gave 18.
   - Suite: 1011 passed, 5 skipped; JS: 46 passed.
   - Orchestrator fix: the vessel event's `subject.flag` now falls back to any match's flag. GELIOS's primary match, "Seasons I", has no flag.
-  - Open: the T27 polish (in progress): sticky map; one feed row per event (two seed rules currently duplicate it); port "alert" state when `watchlisted_now`; the console SIGINT hang and `--port`.
+  - T27 polish done (sticky map, one feed row per event, port alert state, flag chip, "SECLAYER · Air & Maritime alerts" branding, console `--port` + 3 s shutdown). Suite 1020 passed, 5 skipped; JS 57.
+  - Open for the team: build slides from PITCH.md §12; the demo zone XXGOF (30 nm) is the reliable real-alert beat; new airfields show `no_baseline`.
 - **28 Nov, 13:45** (dev console, T17):
   - New process `python -m devconsole` (port 8300; env `CONSOLE_LAYER_URL`, `CONSOLE_LAYER_API_KEY`, `CONSOLE_ALERTS_URL`, `CONSOLE_PUBLIC_URL`, `CONSOLE_LAYER_DATA_DIR`). One page, Dev | Customer switch. Dev tabs: Overview, Events (+evidence map, sha256 check), Baselines, Airfields, Webhooks (test subscription + HMAC check), MCP, A2A (composer, stream, watch, push to console, tasks, timeline, raw JSON-RPC), Traffic (every proxied REST/MCP/A2A call + inbound pushes/webhooks, live), Data (read-only data dir). Customer: alert feed, ack, rules, "ask the layer".
   - Same-origin recording proxy (`/proxy/layer`, `/proxy/alerts`, path allowlist, key injection, secrets redacted). Changes nothing in `src/seclayer` or `src/alertsapp`. Limit: clients that call the layer directly are not recorded.
@@ -231,7 +232,7 @@ Approved 28 Nov.
 | T24 | Live runner maritime loop, vessel demo replay, `GET /v1/status`, MCP `get_status`, A2A text additions | T20, T23 | [T24](specs/T24-live-maritime-status.md) | done | T24a: AIS thread in the layer, `--no-ais`, `--demo-replay-vessel`, 19 tests. Live smoke: synthetic event webhooked; runtime zone XXGOF (30 nm) caught 3 real shadow-fleet tankers (GELIOS, NERO, KHRIZOLIT) → signed webhooks; SIGINT ~1 s. T24b: `/v1/status` (10 s cache), MCP + A2A `status`, `count_by`; smoke FIHEL 46 vessels |
 | T25 | Alerts app: port/vessel targets, maritime rendering, live monitoring board; dev console Sites | T19, T24 | [T25](specs/T25-monitoring-board.md) | done | T25a: board (Leaflet/OSM, canvas fallback), `/api/sites` proxy, seed top-up (5 rules), subscription filter re-sync incl. watchlist_vessel; 84 py + 8 JS tests. T25b: console Sites tab; 64 py + 38 JS tests. Suite 1011 passed. Headless browser check still open (no Chromium on this Mac) |
 | T26 | Runbook, pitch, state update for live sites | T25 | – | done | RUNBOOK "Live sites demo" section + stale `--airfield`/rules_total lines fixed; PITCH §12 maritime story, metrics, demo beat, limits |
-| T27 | Demo polish: sticky board map, one feed row per event, port alert state on watchlisted_now, flag chip, branding; console SIGINT hang, `--port`, uncapped chips | T25 | [T27](specs/T27-demo-polish.md) | review | From the E2E run |
+| T27 | Demo polish: sticky board map, one feed row per event, port alert state on watchlisted_now, flag chip, branding; console SIGINT hang, `--port`, uncapped chips | T25 | [T27](specs/T27-demo-polish.md) | done | Headless check: grouped feed ("Matched: …"), group ack, sticky map, 0 console errors; console exits ~3 s after SIGINT with SSE open. Suite 1020 passed, 5 skipped; JS 57 |
 
 ## 6. Repo map
 - [CLAUDE.md](CLAUDE.md): project context, Contract, current state, task board.
