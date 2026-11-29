@@ -24,6 +24,7 @@ On top of it, build a **watchlist-alerts app** that uses only the layer's public
 **Judging:** a third of the score is team fit; business value and the pitch also count. Show a concrete user, real metrics and honest limits.
 
 ## 3. Current state (update after every task)
+- **29 Nov, 14:35** (demo site): `presentation/data-layer-animation.html` now scroll-snaps to a second slide, "Potential integrations · Czech Republic" (8 partner cards from `partners/` screenshot, IRIS² marked simulated), and has a vertical diagram for portrait/phone screens (shown below aspect 4:5). Headless Chrome 1440×900 + 390×844: 0 JS errors, no horizontal scroll.
 - **29 Nov, 14:00** (public demo site): the scroll film is now `landing/index.html` (old platform landing moved to `landing/tmp-index.html`); its Lisbon ending links to `presentation/data-layer-animation.html`, restyled to the film's look. `scripts/build_cf_site.sh` → `dist/cf-site/` (film + animation only) for Cloudflare Pages; how-to in [docs/deploy/DEPLOY.md](docs/deploy/DEPLOY.md). Not deployed yet.
 - **29 Nov, 13:50** (weather, T39–T41, Contract §4.9; user ask "add weather data", option 1, minimal tests):
   - New `seclayer.weather`: METAR (NOAA AWC) at airfields, Open-Meteo current at ports, ERA5 backfill for past events. `python -m seclayer.weather fetch|backfill|stats`; live thread every 10 min (`--no-weather`). Real fetch: 7 METAR + 8 Open-Meteo; EKCH marginal (ceiling 1400 ft).

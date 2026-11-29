@@ -14,7 +14,8 @@
     font-family: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: #07080a; color: var(--ink); overflow: hidden; }
+  html { height: 100%; overflow-y: auto; scroll-snap-type: y mandatory; scroll-behavior: smooth; background: #07080a; }
+  body { margin: 0; background: #07080a; color: var(--ink); }
   body { -webkit-font-smoothing: antialiased; }
 
   /* backdrop: the last frame of the ramp shot, darkened like the film's outcome panel.
@@ -41,7 +42,57 @@
     transform-origin: left; animation: bar 3.3s cubic-bezier(.4,0,.2,1) forwards; }
   @keyframes bar { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 
-  svg { position: fixed; inset: 0; z-index: 3; width: 100vw; height: 100vh; display: block; font-family: inherit; }
+  /* two slides, one scroll apart */
+  .slide { position: relative; z-index: 3; height: 100vh; height: 100svh; scroll-snap-align: start; }
+  .slide > svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; font-family: inherit; }
+  /* portrait screens (phones): vertical diagram instead of the wide one */
+  .v-tall { display: none !important; }
+  .pill { fill: rgba(10,12,16,.92); stroke: var(--line); }
+  .v-tall .hdr { font-size: 11px; letter-spacing: .14em; }
+  .v-tall .t { font-size: 13.5px; }
+  .v-tall .s { font-size: 10.5px; }
+  .v-tall .cust .t { font-size: 12.5px; }
+  .v-tall .badge-t { font-size: 10.5px; }
+  .v-tall .core-title { font-size: 25px; }
+  .v-tall .core-sub { font-size: 9px; letter-spacing: .14em; }
+  .v-tall .step { font-size: 10px; letter-spacing: .02em; }
+  .v-tall .src .badge-t { text-anchor: start; }
+  .v-tall .tag { font-size: 15px; stroke-width: 4px; }
+  .v-tall .box { stroke-width: 1; }
+  .v-tall .pulse { stroke-width: 4; }
+  @media (max-aspect-ratio: 4/5) {
+    .v-wide { display: none !important; }
+    .v-tall { display: block !important; }
+  }
+  .next { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 4;
+    color: var(--faint); font-size: 11px; letter-spacing: .16em; text-transform: uppercase; text-decoration: none;
+    display: flex; flex-direction: column; align-items: center; gap: 4px; opacity: 0; animation: fade .6s ease-out 3.6s forwards; }
+  .next:hover, .next:focus-visible { color: var(--ink); outline: none; }
+  .next span { font-size: 16px; animation: nudge 1.8s ease-in-out infinite; }
+  @keyframes nudge { 0%, 100% { transform: none; } 50% { transform: translateY(4px); } }
+
+  /* slide 2: partners */
+  .partners { height: auto; min-height: 100vh; min-height: 100svh; display: flex; flex-direction: column; justify-content: center;
+    max-width: 1320px; margin: 0 auto; padding: 96px 32px 72px; }
+  .kicker { font-size: 13px; font-weight: 600; letter-spacing: .16em; color: var(--accent); text-transform: uppercase; margin: 0 0 14px; }
+  .partners h2 { font-size: clamp(26px, 3.4vw, 44px); line-height: 1.15; font-weight: 700; margin: 0 0 12px; letter-spacing: -.01em; max-width: 22ch; }
+  .partners h2 em { font-style: normal; color: var(--good); }
+  .lede { color: var(--dim); font-size: 16px; line-height: 1.5; margin: 0 0 40px; max-width: 62ch; }
+  .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; list-style: none; margin: 0; padding: 0; }
+  .pcard { background: var(--glass); border: 1px solid var(--line); border-radius: 14px; padding: 26px 26px 22px; min-height: 160px;
+    display: flex; flex-direction: column; justify-content: space-between; gap: 24px;
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); transition: border-color .25s, background .25s;
+    opacity: 0; transform: translateY(14px); }
+  .partners.on .pcard { animation: rise .55s cubic-bezier(.2,.7,.2,1) forwards; animation-delay: calc(.1s + var(--i) * .08s); }
+  .pcard:hover { border-color: rgba(242,180,90,.6); background: rgba(18,20,24,.82); }
+  .pcard b { font-size: clamp(20px, 1.9vw, 28px); font-weight: 700; line-height: 1.15; }
+  .pcard small { font: 13px ui-monospace, "SF Mono", Menlo, monospace; color: var(--dim); letter-spacing: .02em; }
+  .pcard.sim { border: 1px dashed rgba(242,180,90,.7); }
+  .pcard.sim small { color: var(--accent); font-family: inherit; }
+  .pfoot { margin: 32px 0 0; color: var(--faint); font-size: 14px; }
+  .pfoot b { color: var(--dim); font-weight: 600; }
+  @media (max-width: 960px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 520px) { .partners { padding: 88px 16px 56px; } .grid { gap: 10px; } .pcard { min-height: 0; padding: 16px 14px; gap: 14px; } .pcard b { font-size: 17px; } .pcard small { font-size: 11px; } .lede { margin-bottom: 24px; } }
 
   /* text */
   .hdr  { font-size: 13px; font-weight: 600; letter-spacing: .16em; fill: var(--accent); text-anchor: middle; }
@@ -117,6 +168,7 @@
     .card, .core, .fade, .backdrop { opacity: 1; }
     .wire { stroke-dashoffset: 0; }
     .pulse, .ripple { display: none; }
+    .next, .pcard { opacity: 1; transform: none; }
   }
 </style>
 </head>
@@ -125,7 +177,8 @@
 <div class="shade"></div>
 <div class="progress"><i></i></div>
 <div class="brand"><b>Life<i>Guard</i></b><a href="../index.html">&#8634; Back to the scenario</a></div>
-<svg viewBox="0 0 1680 900" preserveAspectRatio="xMidYMid meet" role="img"
+<section class="slide" id="layer">
+<svg class="v-wide" viewBox="0 0 1680 900" preserveAspectRatio="xMidYMid meet" role="img"
      aria-label="Public data sources flow into the LifeGuard event layer, which serves REST, webhooks, MCP, A2A and a live map to airports, coast guards, emergency services, airlines and AI agents.">
   <g class="fade" style="animation-delay:.05s">
     <text class="hdr" x="200"  y="120">PUBLIC DATA IN</text>
@@ -159,5 +212,64 @@
     <text class="tag" x="840" y="840">Copernicus gives you images; we give agents and analysts <tspan font-weight="700">verified security events, with evidence.</tspan></text>
   </g>
 </svg>
+<svg class="v-tall" viewBox="0 0 400 860" preserveAspectRatio="xMidYMid meet" role="img"
+     aria-label="Public data sources flow into the LifeGuard event layer, which serves REST, webhooks, MCP, A2A and a live map to airports, coast guards, emergency services, airlines and AI agents.">
+  <g class="fade" style="animation-delay:.05s"><text class="hdr" x="200" y="68">PUBLIC DATA IN</text></g>
+<g class="stage in"><path class="wire" pathLength="100" style="--i:0" d="M60.5 198 C60.5 228 109.4 257.7 140.2 272.1"/><path class="wire" pathLength="100" style="--i:1" d="M186 198 C186 228 177.5 202.6 185.2 235.7"/><path class="wire" pathLength="100" style="--i:2" d="M311.5 198 C311.5 228 262.9 222.3 241.5 248.7"/><path class="wire" pathLength="100" style="--i:3" d="M88.5 198 C88.5 228 137.1 222.3 158.5 248.7"/><path class="wire" pathLength="100" style="--i:4" d="M214 198 C214 228 222.5 202.6 214.8 235.7"/><path class="wire" pathLength="100" style="--i:5" d="M339.5 198 C339.5 228 290.6 257.7 259.8 272.1"/><path class="pulse" pathLength="100" style="--i:0" d="M60.5 198 C60.5 228 109.4 257.7 140.2 272.1"/><path class="pulse" pathLength="100" style="--i:1" d="M186 198 C186 228 177.5 202.6 185.2 235.7"/><path class="pulse" pathLength="100" style="--i:2" d="M311.5 198 C311.5 228 262.9 222.3 241.5 248.7"/><path class="pulse" pathLength="100" style="--i:3" d="M88.5 198 C88.5 228 137.1 222.3 158.5 248.7"/><path class="pulse" pathLength="100" style="--i:4" d="M214 198 C214 228 222.5 202.6 214.8 235.7"/><path class="pulse" pathLength="100" style="--i:5" d="M339.5 198 C339.5 228 290.6 257.7 259.8 272.1"/></g>
+<g class="stage out"><path class="wire" pathLength="100" style="--i:0" d="M142.8 333 C116.9 348 45 392 45 422"/><path class="wire" pathLength="100" style="--i:1" d="M167 357.2 C152 383.1 122.5 392 122.5 422"/><path class="wire" pathLength="100" style="--i:2" d="M200 366 C200 396 200 392 200 422"/><path class="wire" pathLength="100" style="--i:3" d="M233 357.2 C248 383.1 277.5 392 277.5 422"/><path class="wire" pathLength="100" style="--i:4" d="M257.2 333 C283.1 348 355 392 355 422"/><path class="pulse" pathLength="100" style="--i:0" d="M142.8 333 C116.9 348 45 392 45 422"/><path class="pulse" pathLength="100" style="--i:1" d="M167 357.2 C152 383.1 122.5 392 122.5 422"/><path class="pulse" pathLength="100" style="--i:2" d="M200 366 C200 396 200 392 200 422"/><path class="pulse" pathLength="100" style="--i:3" d="M233 357.2 C248 383.1 277.5 392 277.5 422"/><path class="pulse" pathLength="100" style="--i:4" d="M257.2 333 C283.1 348 355 392 355 422"/></g>
+<g class="stage fan"><path class="wire" pathLength="100" style="--i:0" d="M45 470 C45 500 7 492 7 520 L7 541 Q7 553 16 553"/><path class="wire" pathLength="100" style="--i:1" d="M122.5 470 C122.5 505 7 497 7 525 L7 591 Q7 603 16 603"/><path class="wire" pathLength="100" style="--i:2" d="M200 470 L200 632"/><path class="wire" pathLength="100" style="--i:3" d="M277.5 470 C277.5 500 393 492 393 520 L393 541 Q393 553 384 553"/><path class="wire" pathLength="100" style="--i:4" d="M355 470 C355 505 393 497 393 525 L393 591 Q393 603 384 603"/><path class="pulse" pathLength="100" style="--i:0" d="M45 470 C45 500 7 492 7 520 L7 541 Q7 553 16 553"/><path class="pulse" pathLength="100" style="--i:1" d="M122.5 470 C122.5 505 7 497 7 525 L7 591 Q7 603 16 603"/><path class="pulse" pathLength="100" style="--i:2" d="M200 470 L200 632"/><path class="pulse" pathLength="100" style="--i:3" d="M277.5 470 C277.5 500 393 492 393 520 L393 541 Q393 553 384 553"/><path class="pulse" pathLength="100" style="--i:4" d="M355 470 C355 505 393 497 393 525 L393 591 Q393 603 384 603"/></g>
+<g class="col col-src"><g class="card src" style="--i:0"><rect class="box" x="16" y="82" width="117" height="54" rx="11"/><text class="badge-t" x="28" y="102" text-anchor="start">ADS-B</text><text class="t" x="28" y="123">Flights</text></g><g class="card src" style="--i:1"><rect class="box" x="141.5" y="82" width="117" height="54" rx="11"/><text class="badge-t" x="153.5" y="102" text-anchor="start">AIS</text><text class="t" x="153.5" y="123">Vessels</text></g><g class="card src" style="--i:2"><rect class="box" x="267" y="82" width="117" height="54" rx="11"/><text class="badge-t" x="279" y="102" text-anchor="start">S-2</text><text class="t" x="279" y="123">Sentinel-2</text></g><g class="card src" style="--i:3"><rect class="box" x="16" y="144" width="117" height="54" rx="11"/><text class="badge-t" x="28" y="164" text-anchor="start">SAN</text><text class="t" x="28" y="185">Watchlists</text></g><g class="card src" style="--i:4"><rect class="box" x="141.5" y="144" width="117" height="54" rx="11"/><text class="badge-t" x="153.5" y="164" text-anchor="start">HAZ</text><text class="t" x="153.5" y="185">Hazards</text></g><g class="card src" style="--i:5"><rect class="box" x="267" y="144" width="117" height="54" rx="11"/><text class="badge-t" x="279" y="164" text-anchor="start">OSM</text><text class="t" x="279" y="185">Facilities</text></g></g>
+<g class="col col-out"><g class="card outc" style="--i:0"><rect class="box" x="10" y="422" width="70" height="48" rx="10"/><text class="badge-t" x="45" y="442">REST</text><text class="s" x="45" y="459" text-anchor="middle">API</text></g><g class="card outc" style="--i:1"><rect class="box" x="87.5" y="422" width="70" height="48" rx="10"/><text class="badge-t" x="122.5" y="442">HOOK</text><text class="s" x="122.5" y="459" text-anchor="middle">Webhooks</text></g><g class="card outc" style="--i:2"><rect class="box" x="165" y="422" width="70" height="48" rx="10"/><text class="badge-t" x="200" y="442">MCP</text><text class="s" x="200" y="459" text-anchor="middle">LLM tools</text></g><g class="card outc" style="--i:3"><rect class="box" x="242.5" y="422" width="70" height="48" rx="10"/><text class="badge-t" x="277.5" y="442">A2A</text><text class="s" x="277.5" y="459" text-anchor="middle">Agents</text></g><g class="card outc" style="--i:4"><rect class="box" x="320" y="422" width="70" height="48" rx="10"/><text class="badge-t" x="355" y="442">GEO</text><text class="s" x="355" y="459" text-anchor="middle">Live map</text></g></g>
+<g class="col col-cust"><g class="card cust" style="--i:0"><rect class="box" x="16" y="532" width="180" height="42" rx="10"/><circle class="dot" cx="32" cy="553" r="5"/><text class="t" x="46" y="550">Airport security</text><text class="s" x="46" y="565">ops & police</text></g><g class="card cust" style="--i:1"><rect class="box" x="16" y="582" width="180" height="42" rx="10"/><circle class="dot" cx="32" cy="603" r="5"/><text class="t" x="46" y="600">Emergency services</text><text class="s" x="46" y="615">hospitals · rescue</text></g><g class="card cust" style="--i:2"><rect class="box" x="110" y="632" width="180" height="42" rx="10"/><circle class="dot" cx="126" cy="653" r="5"/><text class="t" x="140" y="650">Analysts & AI agents</text><text class="s" x="140" y="665">investigations</text></g><g class="card cust" style="--i:3"><rect class="box" x="204" y="532" width="180" height="42" rx="10"/><circle class="dot" cx="220" cy="553" r="5"/><text class="t" x="234" y="550">Coast guard</text><text class="s" x="234" y="565">customs · border</text></g><g class="card cust" style="--i:4"><rect class="box" x="204" y="582" width="180" height="42" rx="10"/><circle class="dot" cx="220" cy="603" r="5"/><text class="t" x="234" y="600">Airlines & cockpit</text><text class="s" x="234" y="615">diversion support</text></g></g>
+  <g class="fade" style="animation-delay:1.7s"><rect class="pill" x="152" y="384" width="96" height="22" rx="11"/><text class="hdr" x="200" y="399">WE SERVE</text></g>
+  <g class="fade" style="animation-delay:2.5s"><rect class="pill" x="132" y="491" width="136" height="22" rx="11"/><text class="hdr" x="200" y="506">WHO ACTS ON IT</text></g>
+  <g class="core">
+    <circle class="orbit orbit-2" cx="200" cy="300" r="90"/>
+    <circle class="orbit orbit-1" cx="200" cy="300" r="78"/>
+    <circle class="ripple" cx="200" cy="300" r="66"/>
+    <circle class="core-disc" cx="200" cy="300" r="66"/>
+    <text class="core-sub"   x="200" y="274">SECURITY</text>
+    <text class="core-title" x="200" y="301">Life<tspan>Guard</tspan></text>
+    <text class="core-sub"   x="200" y="316">EVENT LAYER</text>
+    <text class="step step-1" x="161" y="336">detect</text>
+    <text class="step step-2" x="200" y="336">verify</text>
+    <text class="step step-3" x="239" y="336">prove</text>
+  </g>
+  <g class="fade" style="animation-delay:1.6s"><text class="s" x="200" y="704" text-anchor="middle">events with baselines · H3 cells · sha256 evidence</text></g>
+  <g class="fade" style="animation-delay:3.1s">
+    <text class="tag" x="200" y="742">Copernicus gives you images;</text>
+    <text class="tag" x="200" y="764">we give agents and analysts</text>
+    <text class="tag" x="200" y="786"><tspan font-weight="700">verified security events, with evidence.</tspan></text>
+  </g>
+</svg>
+<a class="next" href="#partners">Who we build on<span aria-hidden="true">&#8595;</span></a>
+</section>
+
+<section class="slide partners" id="partners" aria-labelledby="partners-h">
+  <p class="kicker">Potential integrations · Czech Republic</p>
+  <h2 id="partners-h">We build into <em>their infrastructure</em>, not around it.</h2>
+  <p class="lede">The layer is designed to run on and feed the systems Czech crisis, rescue and mapping teams already operate.</p>
+  <ul class="grid">
+    <li class="pcard" style="--i:0"><b>GINA Software</b><small>ginasoftware.com</small></li>
+    <li class="pcard" style="--i:1"><b>RCS Kladno</b><small>rcs-kladno.net</small></li>
+    <li class="pcard" style="--i:2"><b>Komcentra</b><small>komcentra.cz</small></li>
+    <li class="pcard" style="--i:3"><b>PointX</b><small>pointx.cz</small></li>
+    <li class="pcard" style="--i:4"><b>Czech Red Cross</b><small>cervenykriz.eu</small></li>
+    <li class="pcard" style="--i:5"><b>ČÚZK</b><small>cuzk.gov.cz</small></li>
+    <li class="pcard" style="--i:6"><b>Horská služba</b><small>Mountain Rescue CZ</small></li>
+    <li class="pcard sim" style="--i:7"><b>IRIS² secure link</b><small>Simulated · EU service ~2030</small></li>
+  </ul>
+  <p class="pfoot">They plug in through the same <b>REST · webhooks · MCP · A2A</b> interfaces shown above.</p>
+</section>
+<script>
+  // partner cards rise in when slide 2 comes into view
+  (function () {
+    var el = document.getElementById('partners');
+    if (!('IntersectionObserver' in window)) { el.classList.add('on'); return; }
+    new IntersectionObserver(function (es, io) {
+      es.forEach(function (e) { if (e.isIntersecting) { el.classList.add('on'); io.disconnect(); } });
+    }, { threshold: .35 }).observe(el);
+  })();
+</script>
 </body>
 </html>
