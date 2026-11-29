@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SECLAYER — LifeGuard aircraft simulation</title>
+<title>LifeGuard — aircraft simulation</title>
 <script>if(new URLSearchParams(location.search).has('embed'))document.documentElement.classList.add('embedded')</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -115,7 +115,7 @@ footer .wrap{display:flex;gap:20px;flex-wrap:wrap;justify-content:space-between;
 .embedded nav,.embedded .hero .top,.embedded .hero>.wrap>.note,.embedded #problem,.embedded #how,.embedded #users,.embedded #limits,.embedded footer{display:none!important}
 .embedded .hero{padding:0}.embedded .hero .wrap{max-width:none}.embedded .ipad{margin:0;box-shadow:none;border-radius:16px;padding:8px}.embedded .screen{border-radius:11px}
 
-/* The LifeGuard simulation follows the SECLAYER light visual system. */
+/* The LifeGuard simulation follows the LifeGuard light visual system. */
 :root{color-scheme:light;--bg:#fff;--ink:#101010;--mute:#5c5c5c;--line:#d1d1d1;--blue:#002FA7;--blue-f:#f7f7f8;--mag:#002FA7;--panel:#f7f7f8}
 body{background:#fff;color:#101010}
 .ipad{background:#fff;border:1px solid #101010;padding:0;box-shadow:none}
@@ -145,8 +145,8 @@ select,.chip{background:#fff;color:#101010;border-color:#aeb6c2}
 </head>
 <body>
 <nav><div class="wrap">
-  <a class="brand" href="index.html" aria-label="SECLAYER home"><svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect x="10" y="2" width="8" height="24" rx="2" fill="#002FA7"/><rect x="2" y="10" width="24" height="8" rx="2" fill="#002FA7"/><path d="M6 21 L22 7" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg>SECLAYER / LifeGuard</a>
-  <div class="links"><a href="index.html">SECLAYER platform</a><a href="#demo">Demo</a><a href="#problem">Problem</a><a href="#how">How it works</a><a href="#users">Who it is for</a><a href="#limits">Limits</a></div>
+  <a class="brand" href="index.html" aria-label="LifeGuard home"><svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect x="10" y="2" width="8" height="24" rx="2" fill="#002FA7"/><rect x="2" y="10" width="24" height="8" rx="2" fill="#002FA7"/><path d="M6 21 L22 7" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg>LifeGuard</a>
+  <div class="links"><a href="index.html">LifeGuard platform</a><a href="#demo">Demo</a><a href="#problem">Problem</a><a href="#how">How it works</a><a href="#users">Who it is for</a><a href="#limits">Limits</a></div>
 </div></nav>
 
 <header class="band hero" id="top"><div class="wrap">
@@ -155,12 +155,12 @@ select,.chip{background:#fff;color:#101010;border-color:#aeb6c2}
       <h1>The nearest runway is not always the fastest way to a cath lab</h1>
       <p class="lead">When a passenger collapses mid-flight, dispatch gives the captain two or three diversion airports. LifeGuard adds what happens after touchdown: which hospital can treat this condition right now, how long the ground or helicopter transfer takes, and whether the airport is congested. One ranked answer on the cockpit iPad.</p>
     </div>
-    <div class="ctas"><button class="btn primary" id="replay" type="button">Replay the scenario</button><a class="btn" href="index.html">See SECLAYER</a></div>
+    <div class="ctas"><button class="btn primary" id="replay" type="button">Replay the scenario</button><a class="btn" href="index.html">See LifeGuard platform</a></div>
   </div>
 
   <div class="ipad" id="demo" aria-label="LifeGuard on the electronic flight bag, mock demo">
     <div class="screen">
-      <div class="sbar"><b>SECLAYER / LifeGuard</b><span>LGD214 · A321neo · FL350 → descending</span><span id="clock">21:42Z</span><span id="flightStatus" role="status">Ready to replay</span><span class="alert" id="alertBadge">Medical: seat 23C</span></div>
+      <div class="sbar"><b>LifeGuard</b><span>LGD214 · A321neo · FL350 → descending</span><span id="clock">21:42Z</span><span id="flightStatus" role="status">Ready to replay</span><span class="alert" id="alertBadge">Medical: seat 23C</span></div>
       <div class="efb">
         <div class="fig" id="mapBox"><div class="basemap" id="basemap" aria-hidden="true"></div><svg id="map" role="img" aria-label="Map of the Portuguese coast with the flight, diversion airports, hospitals and air-ambulance ranges"></svg><div class="map-attribution">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a></div></div>
         <div class="side">
@@ -247,7 +247,7 @@ select,.chip{background:#fff;color:#101010;border-color:#aeb6c2}
   <div style="margin-top:28px"><a class="btn primary" href="#demo">Back to the demo</a></div>
 </div></section>
 
-<footer class="band"><div class="wrap"><span>SECLAYER / LifeGuard · CASSINI Hackathon Prague, 27–29 Nov 2026</span><span>Space data for safer skies</span></div></footer>
+<footer class="band"><div class="wrap"><span>LifeGuard · CASSINI Hackathon Prague, 27–29 Nov 2026</span><span>Space data for safer skies</span></div></footer>
 
 <script>
 {
