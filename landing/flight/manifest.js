@@ -1,0 +1,1 @@
+window.FLIGHT_MANIFEST = {"cruise": {"frames": 201, "fps": 20},"cabin": {"frames": 101, "fps": 20},"cockpit": {"frames": 101, "fps": 20},"lisbon": {"frames": 201, "fps": 20},"ramp": {"frames": 101, "fps": 20},"faro_land": {"frames": 121, "fps": 20},"faro_hospital": {"frames": 161, "fps": 20},"faro_wait": {"frames": 121, "fps": 20}};

@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LifeGuard: how the data layer works</title>
+<style>
+  /* same look as the LifeGuard scenario film (landing/index.html) */
+  :root {
+    --ink: #f4f1ea; --dim: rgba(244,241,234,.66); --faint: rgba(244,241,234,.36); --line: rgba(244,241,234,.18);
+    --good: #5fd39a; --accent: #f2b45a; --glass: rgba(12,14,18,.72); --lit: rgba(242,180,90,.16);
+    --T: 5.2s;      /* one full data cycle */
+    --D: 3.3s;      /* when the flow starts, after the build-up */
+    font-family: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #07080a; color: var(--ink); overflow: hidden; }
+  body { -webkit-font-smoothing: antialiased; }
+
+  /* backdrop: the last frame of the ramp shot, darkened like the film's outcome panel.
+     Two paths: served from landing/ (via the presentation link) or opened from the repo. */
+  .backdrop { position: fixed; inset: 0; z-index: 0; background-color: #07080a;
+    background-image: url(../flight/ramp/0101.jpg), url(../landing/flight/ramp/0101.jpg);
+    background-size: cover; background-position: center; transform: scale(1.04);
+    filter: blur(6px) saturate(.9); opacity: 0; animation: fade 1.2s ease-out forwards; }
+  .shade { position: fixed; inset: 0; z-index: 1; pointer-events: none;
+    background: rgba(4,5,8,.7); }
+  .shade::after { content: ""; position: absolute; inset: 0;
+    background: radial-gradient(ellipse at center, transparent 40%, rgba(0,0,0,.6) 100%); }
+
+  .brand { position: fixed; top: 20px; left: 24px; right: 24px; z-index: 5; display: flex;
+    justify-content: space-between; align-items: center; font-size: 13px; letter-spacing: .08em;
+    text-transform: uppercase; }
+  .brand b { font-weight: 700; letter-spacing: .14em; }
+  .brand b i { font-style: normal; color: var(--good); }
+  .brand a { color: var(--dim); font-size: 11px; letter-spacing: .12em; text-decoration: none;
+    padding: 7px 12px; border: 1px solid var(--line); border-radius: 99px; transition: color .2s, border-color .2s; }
+  .brand a:hover, .brand a:focus-visible { color: var(--ink); border-color: rgba(244,241,234,.55); outline: none; }
+  .progress { position: fixed; left: 0; top: 0; height: 2px; width: 100%; z-index: 6; }
+  .progress i { display: block; height: 100%; width: 100%; background: var(--accent);
+    transform-origin: left; animation: bar 3.3s cubic-bezier(.4,0,.2,1) forwards; }
+  @keyframes bar { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+
+  svg { position: fixed; inset: 0; z-index: 3; width: 100vw; height: 100vh; display: block; font-family: inherit; }
+
+  /* text */
+  .hdr  { font-size: 13px; font-weight: 600; letter-spacing: .16em; fill: var(--accent); text-anchor: middle; }
+  .t    { font-size: 21px; font-weight: 600; fill: var(--ink); }
+  .s    { font-size: 15px; fill: var(--dim); }
+  .badge   { fill: rgba(244,241,234,.06); stroke: var(--line); }
+  .badge-t { font: 700 13px ui-monospace, "SF Mono", Menlo, monospace; fill: var(--accent); text-anchor: middle; letter-spacing: .04em; }
+  .dot  { fill: var(--good); }
+  .box  { fill: var(--glass); stroke: var(--line); stroke-width: 1.2; }
+  .tag  { font-size: 20px; fill: var(--ink); text-anchor: middle; paint-order: stroke; stroke: rgba(0,0,0,.35); stroke-width: 6px; }
+  .tag tspan { fill: var(--good); }
+  .foot { font-size: 14px; fill: var(--dim); text-anchor: middle; letter-spacing: .02em; }
+
+  /* build-up: columns rise in, wires draw */
+  .card { opacity: 0; animation: rise .55s cubic-bezier(.2,.7,.2,1) forwards; }
+  .col-src  .card { animation-delay: calc(.15s + var(--i) * .08s); }
+  .col-out  .card { animation-delay: calc(2.0s + var(--i) * .08s); }
+  .col-cust .card { animation-delay: calc(2.7s + var(--i) * .08s); }
+  @keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+
+  .wire { fill: none; stroke: var(--line); stroke-width: 1.6; stroke-dasharray: 100; stroke-dashoffset: 100; animation: draw .8s ease-out forwards; }
+  .in  .wire { animation-delay: calc(.8s + var(--i) * .05s); }
+  .out .wire { animation-delay: calc(1.7s + var(--i) * .05s); }
+  .fan .wire { animation-delay: calc(2.4s + var(--i) * .03s); }
+  @keyframes draw { to { stroke-dashoffset: 0; } }
+
+  .fade { opacity: 0; animation: fade .6s ease-out forwards; }
+  @keyframes fade { to { opacity: 1; } }
+
+  /* the core */
+  .core { opacity: 0; transform-box: fill-box; transform-origin: center; animation: pop .7s cubic-bezier(.2,.8,.2,1.15) 1.2s forwards; }
+  @keyframes pop { from { opacity: 0; transform: scale(.8); } to { opacity: 1; transform: none; } }
+  .core-disc { fill: rgba(10,12,16,.86); stroke: rgba(95,211,154,.55); stroke-width: 1.5; }
+  .core-title { font-size: 40px; font-weight: 700; fill: var(--ink); text-anchor: middle; letter-spacing: .04em; }
+  .core-title tspan { fill: var(--good); }
+  .core-sub   { font-size: 14px; fill: var(--dim); text-anchor: middle; letter-spacing: .16em; }
+  .step   { font-size: 16px; font-weight: 600; fill: var(--faint); text-anchor: middle; letter-spacing: .04em; }
+  .step-1 { animation: lit var(--T) linear calc(var(--D) + .00s) infinite; }
+  .step-2 { animation: lit var(--T) linear calc(var(--D) + .26s) infinite; }
+  .step-3 { animation: lit var(--T) linear calc(var(--D) + .52s) infinite; }
+  @keyframes lit { 0%, 23% { fill: var(--faint); } 25%, 44% { fill: var(--accent); } 48%, 100% { fill: var(--faint); } }
+
+  .orbit { fill: none; stroke: var(--ink); transform-box: fill-box; transform-origin: center; }
+  .orbit-1 { stroke-width: 1.5; stroke-dasharray: 3 11; opacity: .35; animation: spin 18s linear infinite; }
+  .orbit-2 { stroke-width: 1.2; stroke-dasharray: 40 18 4 18; opacity: .16; animation: spin 30s linear infinite reverse; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .ripple { fill: none; stroke: var(--accent); stroke-width: 3; opacity: 0; transform-box: fill-box; transform-origin: center;
+            animation: ripple var(--T) ease-out var(--D) infinite; }
+  @keyframes ripple { 0%, 23% { opacity: 0; transform: scale(1); } 25% { opacity: .5; } 42% { opacity: 0; transform: scale(1.28); } 100% { opacity: 0; } }
+
+  /* data pulses: one cycle = sources -> core -> outputs -> customers */
+  .pulse { fill: none; stroke: var(--accent); stroke-width: 5; stroke-linecap: round; stroke-dasharray: 7 200; stroke-dashoffset: 7; opacity: 0;
+           filter: drop-shadow(0 0 6px rgba(242,180,90,.85));
+           animation-duration: var(--T); animation-timing-function: linear; animation-iteration-count: infinite; }
+  .in  .pulse { animation-name: p-in;  animation-delay: calc(var(--D) + var(--i) * .07s); }
+  .out .pulse { animation-name: p-out; animation-delay: calc(var(--D) + var(--i) * .07s); }
+  .fan .pulse { animation-name: p-fan; animation-delay: calc(var(--D) + var(--i) * .05s); }
+  @keyframes p-in  { 0% { opacity: 1; stroke-dashoffset: 7; } 22% { opacity: 1; stroke-dashoffset: -100; } 22.1%, 100% { opacity: 0; stroke-dashoffset: -100; } }
+  @keyframes p-out { 0%, 39.9% { opacity: 0; stroke-dashoffset: 7; } 40% { opacity: 1; stroke-dashoffset: 7; } 57% { opacity: 1; stroke-dashoffset: -100; } 57.1%, 100% { opacity: 0; stroke-dashoffset: -100; } }
+  @keyframes p-fan { 0%, 59.9% { opacity: 0; stroke-dashoffset: 7; } 60% { opacity: 1; stroke-dashoffset: 7; } 77% { opacity: 1; stroke-dashoffset: -100; } 77.1%, 100% { opacity: 0; stroke-dashoffset: -100; } }
+
+  /* cards light up when data arrives */
+  .src  .box { animation: f-src  var(--T) linear calc(var(--D) + var(--i) * .07s) infinite; }
+  .outc .box { animation: f-out  var(--T) linear calc(var(--D) + var(--i) * .07s) infinite; }
+  .cust .box { animation: f-cust var(--T) linear calc(var(--D) + var(--i) * .05s) infinite; }
+  @keyframes f-src  { 0% { stroke: var(--accent); fill: var(--lit); } 10%, 100% { stroke: var(--line); fill: var(--glass); } }
+  @keyframes f-out  { 0%, 56% { stroke: var(--line); fill: var(--glass); } 58% { stroke: var(--accent); fill: var(--lit); } 70%, 100% { stroke: var(--line); fill: var(--glass); } }
+  @keyframes f-cust { 0%, 76% { stroke: var(--line); fill: var(--glass); } 78% { stroke: var(--accent); fill: var(--lit); } 92%, 100% { stroke: var(--line); fill: var(--glass); } }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; }
+    .card, .core, .fade, .backdrop { opacity: 1; }
+    .wire { stroke-dashoffset: 0; }
+    .pulse, .ripple { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="backdrop" aria-hidden="true"></div>
+<div class="shade"></div>
+<div class="progress"><i></i></div>
+<div class="brand"><b>Life<i>Guard</i></b><a href="../index.html">&#8634; Back to the scenario</a></div>
+<svg viewBox="0 0 1680 900" preserveAspectRatio="xMidYMid meet" role="img"
+     aria-label="Public data sources flow into the LifeGuard event layer, which serves REST, webhooks, MCP, A2A and a live map to airports, coast guards, emergency services, airlines and AI agents.">
+  <g class="fade" style="animation-delay:.05s">
+    <text class="hdr" x="200"  y="120">PUBLIC DATA IN</text>
+    <text class="hdr" x="760"  y="120">ONE EVENT LAYER</text>
+    <text class="hdr" x="1145" y="120">WE SERVE</text>
+    <text class="hdr" x="1505" y="120">WHO ACTS ON IT</text>
+  </g>
+<g class="stage in"><path class="wire" pathLength="100" style="--i:0" d="M360 200 C510 200 521 381 661.0 381.0"/><path class="wire" pathLength="100" style="--i:1" d="M360 312 C510 312 495 416 635.3 416.4"/><path class="wire" pathLength="100" style="--i:2" d="M360 424 C510 424 482 458 621.7 458.1"/><path class="wire" pathLength="100" style="--i:3" d="M360 536 C510 536 482 502 621.7 501.9"/><path class="wire" pathLength="100" style="--i:4" d="M360 648 C510 648 495 544 635.3 543.6"/><path class="wire" pathLength="100" style="--i:5" d="M360 760 C510 760 521 579 661.0 579.0"/><path class="pulse" pathLength="100" style="--i:0" d="M360 200 C510 200 521 381 661.0 381.0"/><path class="pulse" pathLength="100" style="--i:1" d="M360 312 C510 312 495 416 635.3 416.4"/><path class="pulse" pathLength="100" style="--i:2" d="M360 424 C510 424 482 458 621.7 458.1"/><path class="pulse" pathLength="100" style="--i:3" d="M360 536 C510 536 482 502 621.7 501.9"/><path class="pulse" pathLength="100" style="--i:4" d="M360 648 C510 648 495 544 635.3 543.6"/><path class="pulse" pathLength="100" style="--i:5" d="M360 760 C510 760 521 579 661.0 579.0"/></g>
+<g class="stage out"><path class="wire" pathLength="100" style="--i:0" d="M867.2 390.0 C987 390 910 224 1020 224"/><path class="wire" pathLength="100" style="--i:1" d="M891.6 432.1 C1012 432 910 352 1020 352"/><path class="wire" pathLength="100" style="--i:2" d="M900.0 480.0 C1020 480 910 480 1020 480"/><path class="wire" pathLength="100" style="--i:3" d="M891.6 527.9 C1012 528 910 608 1020 608"/><path class="wire" pathLength="100" style="--i:4" d="M867.2 570.0 C987 570 910 736 1020 736"/><path class="pulse" pathLength="100" style="--i:0" d="M867.2 390.0 C987 390 910 224 1020 224"/><path class="pulse" pathLength="100" style="--i:1" d="M891.6 432.1 C1012 432 910 352 1020 352"/><path class="pulse" pathLength="100" style="--i:2" d="M900.0 480.0 C1020 480 910 480 1020 480"/><path class="pulse" pathLength="100" style="--i:3" d="M891.6 527.9 C1012 528 910 608 1020 608"/><path class="pulse" pathLength="100" style="--i:4" d="M867.2 570.0 C987 570 910 736 1020 736"/></g>
+<g class="stage fan"><path class="wire" pathLength="100" style="--i:0" d="M1270 224 C1325 224 1315 224 1370 224"/><path class="wire" pathLength="100" style="--i:1" d="M1270 224 C1325 224 1315 352 1370 352"/><path class="wire" pathLength="100" style="--i:2" d="M1270 352 C1325 352 1315 224 1370 224"/><path class="wire" pathLength="100" style="--i:3" d="M1270 352 C1325 352 1315 480 1370 480"/><path class="wire" pathLength="100" style="--i:4" d="M1270 352 C1325 352 1315 608 1370 608"/><path class="wire" pathLength="100" style="--i:5" d="M1270 480 C1325 480 1315 736 1370 736"/><path class="wire" pathLength="100" style="--i:6" d="M1270 608 C1325 608 1315 608 1370 608"/><path class="wire" pathLength="100" style="--i:7" d="M1270 608 C1325 608 1315 736 1370 736"/><path class="wire" pathLength="100" style="--i:8" d="M1270 736 C1325 736 1315 352 1370 352"/><path class="wire" pathLength="100" style="--i:9" d="M1270 736 C1325 736 1315 480 1370 480"/><path class="pulse" pathLength="100" style="--i:0" d="M1270 224 C1325 224 1315 224 1370 224"/><path class="pulse" pathLength="100" style="--i:1" d="M1270 224 C1325 224 1315 352 1370 352"/><path class="pulse" pathLength="100" style="--i:2" d="M1270 352 C1325 352 1315 224 1370 224"/><path class="pulse" pathLength="100" style="--i:3" d="M1270 352 C1325 352 1315 480 1370 480"/><path class="pulse" pathLength="100" style="--i:4" d="M1270 352 C1325 352 1315 608 1370 608"/><path class="pulse" pathLength="100" style="--i:5" d="M1270 480 C1325 480 1315 736 1370 736"/><path class="pulse" pathLength="100" style="--i:6" d="M1270 608 C1325 608 1315 608 1370 608"/><path class="pulse" pathLength="100" style="--i:7" d="M1270 608 C1325 608 1315 736 1370 736"/><path class="pulse" pathLength="100" style="--i:8" d="M1270 736 C1325 736 1315 352 1370 352"/><path class="pulse" pathLength="100" style="--i:9" d="M1270 736 C1325 736 1315 480 1370 480"/></g>
+<g class="col col-src"><g class="card src" style="--i:0"><rect class="box" x="40" y="158" width="320" height="84" rx="14"/><rect class="badge" x="58" y="183" width="62" height="34" rx="8"/><text class="badge-t" x="89" y="205">ADS-B</text><text class="t" x="138" y="196">Flights</text><text class="s" x="138" y="220">adsb.fi · adsb.lol</text></g><g class="card src" style="--i:1"><rect class="box" x="40" y="270" width="320" height="84" rx="14"/><rect class="badge" x="58" y="295" width="62" height="34" rx="8"/><text class="badge-t" x="89" y="317">AIS</text><text class="t" x="138" y="308">Vessels</text><text class="s" x="138" y="332">Digitraffic · AISStream</text></g><g class="card src" style="--i:2"><rect class="box" x="40" y="382" width="320" height="84" rx="14"/><rect class="badge" x="58" y="407" width="62" height="34" rx="8"/><text class="badge-t" x="89" y="429">S-2</text><text class="t" x="138" y="420">Copernicus imagery</text><text class="s" x="138" y="444">Sentinel-2 via CDSE</text></g><g class="card src" style="--i:3"><rect class="box" x="40" y="494" width="320" height="84" rx="14"/><rect class="badge" x="58" y="519" width="62" height="34" rx="8"/><text class="badge-t" x="89" y="541">SAN</text><text class="t" x="138" y="532">Watchlists</text><text class="s" x="138" y="556">OpenSanctions air + sea</text></g><g class="card src" style="--i:4"><rect class="box" x="40" y="606" width="320" height="84" rx="14"/><rect class="badge" x="58" y="631" width="62" height="34" rx="8"/><text class="badge-t" x="89" y="653">HAZ</text><text class="t" x="138" y="644">Hazards</text><text class="s" x="138" y="668">EFFIS · GDACS · CEMS</text></g><g class="card src" style="--i:5"><rect class="box" x="40" y="718" width="320" height="84" rx="14"/><rect class="badge" x="58" y="743" width="62" height="34" rx="8"/><text class="badge-t" x="89" y="765">OSM</text><text class="t" x="138" y="756">Facilities</text><text class="s" x="138" y="780">Hospitals · police · fire</text></g></g>
+<g class="col col-out"><g class="card outc" style="--i:0"><rect class="box" x="1020" y="184" width="250" height="80" rx="14"/><rect class="badge" x="1038" y="207" width="62" height="34" rx="8"/><text class="badge-t" x="1069" y="229">REST</text><text class="t" x="1118" y="220">REST API</text><text class="s" x="1118" y="244">events · evidence</text></g><g class="card outc" style="--i:1"><rect class="box" x="1020" y="312" width="250" height="80" rx="14"/><rect class="badge" x="1038" y="335" width="62" height="34" rx="8"/><text class="badge-t" x="1069" y="357">HOOK</text><text class="t" x="1118" y="348">Webhooks</text><text class="s" x="1118" y="372">signed, retried</text></g><g class="card outc" style="--i:2"><rect class="box" x="1020" y="440" width="250" height="80" rx="14"/><rect class="badge" x="1038" y="463" width="62" height="34" rx="8"/><text class="badge-t" x="1069" y="485">MCP</text><text class="t" x="1118" y="476">MCP tools</text><text class="s" x="1118" y="500">for LLM agents</text></g><g class="card outc" style="--i:3"><rect class="box" x="1020" y="568" width="250" height="80" rx="14"/><rect class="badge" x="1038" y="591" width="62" height="34" rx="8"/><text class="badge-t" x="1069" y="613">A2A</text><text class="t" x="1118" y="604">A2A agent</text><text class="s" x="1118" y="628">watch · stream · push</text></g><g class="card outc" style="--i:4"><rect class="box" x="1020" y="696" width="250" height="80" rx="14"/><rect class="badge" x="1038" y="719" width="62" height="34" rx="8"/><text class="badge-t" x="1069" y="741">GEO</text><text class="t" x="1118" y="732">Live map</text><text class="s" x="1118" y="756">status · GeoJSON</text></g></g>
+<g class="col col-cust"><g class="card cust" style="--i:2"><rect class="box" x="1370" y="184" width="270" height="80" rx="14"/><circle class="dot" cx="1400" cy="224" r="7"/><text class="t" x="1422" y="220">Airport security</text><text class="s" x="1422" y="244">ops & police</text></g><g class="card cust" style="--i:8"><rect class="box" x="1370" y="312" width="270" height="80" rx="14"/><circle class="dot" cx="1400" cy="352" r="7"/><text class="t" x="1422" y="348">Coast guard</text><text class="s" x="1422" y="372">customs · border</text></g><g class="card cust" style="--i:9"><rect class="box" x="1370" y="440" width="270" height="80" rx="14"/><circle class="dot" cx="1400" cy="480" r="7"/><text class="t" x="1422" y="476">Emergency services</text><text class="s" x="1422" y="500">hospitals · rescue</text></g><g class="card cust" style="--i:6"><rect class="box" x="1370" y="568" width="270" height="80" rx="14"/><circle class="dot" cx="1400" cy="608" r="7"/><text class="t" x="1422" y="604">Airlines & cockpit</text><text class="s" x="1422" y="628">diversion support</text></g><g class="card cust" style="--i:7"><rect class="box" x="1370" y="696" width="270" height="80" rx="14"/><circle class="dot" cx="1400" cy="736" r="7"/><text class="t" x="1422" y="732">Analysts & AI agents</text><text class="s" x="1422" y="756">investigations</text></g></g>
+  <g class="core">
+    <circle class="orbit orbit-2" cx="760" cy="480" r="188"/>
+    <circle class="orbit orbit-1" cx="760" cy="480" r="164"/>
+    <circle class="ripple" cx="760" cy="480" r="140"/>
+    <circle class="core-disc" cx="760" cy="480" r="140"/>
+    <text class="core-sub"   x="760" y="432">SECURITY</text>
+    <text class="core-title" x="760" y="478">Life<tspan>Guard</tspan></text>
+    <text class="core-sub"   x="760" y="504">EVENT LAYER</text>
+    <text class="step step-1" x="688" y="550">detect</text>
+    <text class="step step-2" x="760" y="550">verify</text>
+    <text class="step step-3" x="832" y="550">prove</text>
+  </g>
+  <g class="fade" style="animation-delay:1.6s">
+    <text class="s" x="760" y="712" text-anchor="middle">events with baselines · H3 cells · sha256 evidence</text>
+  </g>
+
+  <g class="fade" style="animation-delay:3.1s">
+    <text class="tag" x="840" y="840">Copernicus gives you images; we give agents and analysts <tspan font-weight="700">verified security events, with evidence.</tspan></text>
+  </g>
+</svg>
+</body>
+</html>

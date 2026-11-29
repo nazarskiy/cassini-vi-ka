@@ -7,3 +7,12 @@ data/
 .pytest_cache/
 *.tmp
 logs/
+
+# generated video takes (large)
+tools/videogen/out/
+
+# Cloudflare Pages build output (scripts/build_cf_site.sh)
+dist/
+
+# macOS
+.DS_Store
