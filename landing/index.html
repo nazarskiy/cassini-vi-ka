@@ -8,6 +8,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
 /* VOICE occasion, but clinical: a landing for a cockpit medical-diversion aid, calm and exact
    IDEA an aeronautical chart and the pilot's electronic flight bag (iPad) with the magenta route line
@@ -48,8 +50,17 @@ nav .links a:hover{color:var(--mag)}
 .sbar b{color:#e4edf3;font-weight:600}
 .sbar .alert{margin-left:auto;color:#fff;background:#d4322c;border-radius:6px;padding:3px 10px;font-weight:600}
 .efb{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);align-items:start}
-.fig{position:relative;height:680px}
-.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.fig{position:relative;height:680px;background:#0f2a3f;isolation:isolate}
+.basemap,.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.basemap{z-index:0;background:#0f2a3f}
+.fig>svg{z-index:1;pointer-events:none}
+.map-attribution{position:absolute;z-index:2;right:0;bottom:0;padding:3px 6px;border-radius:4px 0 0;background:rgba(5,15,23,.82);font:10px/1.3 Inter,system-ui,sans-serif;color:#d8e4ec}
+.map-attribution a{color:#9bc9ef}
+.leaflet-container{font:12px Inter,system-ui,sans-serif;background:#0f2a3f}
+.leaflet-control-attribution{font-size:10px!important;background:rgba(5,15,23,.8)!important;color:#d8e4ec!important}
+.leaflet-control-attribution a{color:#9bc9ef!important}
+.fig.chart-fallback .basemap{display:none}
+.fig.chart-fallback .map-attribution{display:none}
 .side{border-left:1px solid #1d2c38;padding:16px;display:flex;flex-direction:column;gap:14px}
 .card{background:#102231;border:1px solid #1f3447;border-radius:10px;padding:12px 14px}
 .card .k{font-size:13px;color:#9fb3c2}
@@ -124,7 +135,7 @@ footer .wrap{display:flex;gap:20px;flex-wrap:wrap;justify-content:space-between;
     <div class="screen">
       <div class="sbar"><b>LifeGuard</b><span>LGD214 · A321neo · FL350 → descending</span><span id="clock">21:42Z</span><span id="flightStatus" role="status">Ready to replay</span><span class="alert" id="alertBadge">Medical: seat 23C</span></div>
       <div class="efb">
-        <div class="fig" id="mapBox"><svg id="map" role="img" aria-label="Chart of the Portuguese coast with the flight, diversion airports, hospitals and air-ambulance ranges"></svg></div>
+        <div class="fig" id="mapBox"><div class="basemap" id="basemap" aria-hidden="true"></div><svg id="map" role="img" aria-label="Map of the Portuguese coast with the flight, diversion airports, hospitals and air-ambulance ranges"></svg><div class="map-attribution">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a></div></div>
         <div class="side">
           <div class="card"><div class="k">Cabin crew · 21:41Z</div><div class="v" id="patient">Male, 58. Crushing chest pain, sweating. Ground medical advice: suspected heart attack (STEMI).</div></div>
           <div class="card"><div class="k">Dispatch · nearest suitable airports</div><div class="v" id="dispatch">LPPT Lisbon · LPFR Faro</div></div>
@@ -336,17 +347,34 @@ function renderIris(win){
 }
 const svg=document.getElementById('map');
 let replayRoute=null,replayProgress=1,replayAirport=null;
+const mapBounds=[[35.9,-13.4],[40.6,-6.4]],mapHost=document.getElementById('basemap'),mapBox=document.getElementById('mapBox');
+let geoMap=null,tilesLoaded=0,tilesFailed=0;
+if(window.L){
+  try{
+    geoMap=L.map(mapHost,{zoomControl:false,attributionControl:false,scrollWheelZoom:false,doubleClickZoom:false,dragging:false,keyboard:false,touchZoom:false,boxZoom:false,tap:false}).fitBounds(mapBounds,{padding:[0,0],animate:false});
+    const tiles=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18});
+    tiles.on('tileload',()=>{tilesLoaded++;if(mapBox.classList.contains('chart-fallback')){mapBox.classList.remove('chart-fallback');draw()}});
+    tiles.on('tileerror',()=>{tilesFailed++;if(!tilesLoaded&&tilesFailed>=6){mapBox.classList.add('chart-fallback');draw()}});
+    tiles.addTo(geoMap);
+    setTimeout(()=>{if(!tilesLoaded){mapBox.classList.add('chart-fallback');draw()}},8000);
+  }catch(_){geoMap=null;mapBox.classList.add('chart-fallback')}
+}else mapBox.classList.add('chart-fallback');
 function draw(){
   const {R,win}=renderOpts();
   renderIris(win);
   const W=svg.clientWidth,H=svg.clientHeight;if(!W||!H)return;
+  const geoActive=!!geoMap&&!mapBox.classList.contains('chart-fallback');
   const lon0=-13.4,lon1=-6.4,lat0=35.9,lat1=40.6,c=Math.cos(38.4*Math.PI/180);
   const s=Math.min(W/((lon1-lon0)*c),H/(lat1-lat0)),ox=(W-(lon1-lon0)*c*s)/2,oy=(H-(lat1-lat0)*s)/2;
-  const X=lon=>ox+(lon-lon0)*c*s,Y=lat=>oy+(lat1-lat)*s,pt=p=>`${X(p[1]).toFixed(1)},${Y(p[0]).toFixed(1)}`,rpx=k=>k/111.2*s;
+  const X=lon=>geoActive?geoMap.latLngToContainerPoint([38.4,lon]).x:ox+(lon-lon0)*c*s;
+  const Y=lat=>geoActive?geoMap.latLngToContainerPoint([lat,-9.9]).y:oy+(lat1-lat)*s;
+  const pt=p=>`${X(p[1]).toFixed(1)},${Y(p[0]).toFixed(1)}`;
+  const pxPerKm=geoActive?Math.abs(geoMap.latLngToContainerPoint([38.4,-9.89]).x-geoMap.latLngToContainerPoint([38.4,-9.9]).x)/(km([38.4,-9.9],[38.4,-9.89])):s/111.2;
+  const rpx=k=>k*pxPerKm;
   const P=replayRoute?along(replayRoute,replayProgress):plane(),narrow=W<520;
-  let o=`<rect width="${W}" height="${H}" fill="#0f2a3f"/>`;
-  for(let g=Math.ceil(lat0);g<=Math.floor(lat1);g++)o+=`<line x1="0" x2="${W}" y1="${Y(g)}" y2="${Y(g)}" stroke="#1b3a52" stroke-width="1"/><text x="6" y="${Y(g)-4}" fill="#5f7e94" font-size="12">${g}°N</text>`;
-  o+=`<polygon points="${COAST.map(pt).join(' ')}" fill="#1c2b33" stroke="#3d5566" stroke-width="1.2"/>`;
+  let o=geoActive?``:`<rect width="${W}" height="${H}" fill="#0f2a3f"/>`;
+  if(!geoActive){for(let g=Math.ceil(lat0);g<=Math.floor(lat1);g++)o+=`<line x1="0" x2="${W}" y1="${Y(g)}" y2="${Y(g)}" stroke="#1b3a52" stroke-width="1"/><text x="6" y="${Y(g)-4}" fill="#5f7e94" font-size="12">${g}°N</text>`;
+    o+=`<polygon points="${COAST.map(pt).join(' ')}" fill="#1c2b33" stroke="#3d5566" stroke-width="1.2"/>`;}
   if(st.haz)for(const z of HAZ){
     const zp=z.poly.map(pt).join(' ');
     o+=`<polygon points="${zp}" fill="none" stroke="#ff7a45" stroke-opacity=".14" stroke-width="${(2*rpx(HAZ_RULES.buffer)).toFixed(1)}" stroke-linejoin="round"/>`;
@@ -381,7 +409,7 @@ function draw(){
   svg.innerHTML=o;
   document.getElementById('hazSrc').hidden=!st.haz;document.getElementById('hazLeg').hidden=!st.haz;
 }
-const ro=new ResizeObserver(draw);ro.observe(svg);
+const ro=new ResizeObserver(()=>{if(geoMap){geoMap.invalidateSize({pan:false,animate:false});geoMap.fitBounds(mapBounds,{padding:[0,0],animate:false})}draw()});ro.observe(mapBox);
 function resetReplay(){cancelAnimationFrame(raf);replayRoute=null;replayProgress=1;replayAirport=null;document.getElementById('clock').textContent='21:42Z';document.getElementById('alertBadge').style.visibility='visible';document.getElementById('flightStatus').textContent='Ready to replay';draw()}
 document.getElementById('cond').addEventListener('change',e=>{st.cond=e.target.value;resetReplay()});
 document.querySelectorAll('.chip').forEach(b=>b.addEventListener('click',()=>{const k=b.dataset.src;st[k]=!st[k];b.setAttribute('aria-pressed',String(st[k]));resetReplay()}));
