@@ -74,6 +74,7 @@ select{font:16px Inter,sans-serif;min-height:44px;border-radius:8px;border:1px s
 .legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
 .why{font-size:14px;color:#c9d6df}
 .note{font-size:13px;color:var(--mute);margin-top:10px}
+.dlv{list-style:none;margin:10px 0 8px;padding:0;display:grid;gap:8px}.dlv li{font-size:13px;color:#c9d6df}.dlv li b{display:block;font-size:14px;color:#e4edf3}.dlv li span{color:#b69cff}.dlv li.none{color:#9fb3c2}.dlvnote{font-size:13px;color:#9fb3c2;margin:0}
 /* sections */
 .stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;margin-top:28px}
 .stat b{display:block;font:700 clamp(38px,5vw,56px)/1 "Barlow Semi Condensed",sans-serif;color:var(--blue)}
@@ -124,21 +125,24 @@ footer .wrap{display:flex;gap:20px;flex-wrap:wrap;justify-content:space-between;
           <div class="card"><div class="k">Cabin crew · 21:41Z</div><div class="v" id="patient">Male, 58. Crushing chest pain, sweating. Ground medical advice: suspected heart attack (STEMI).</div></div>
           <div class="card"><div class="k">Dispatch · nearest suitable airports</div><div class="v" id="dispatch">LPPT Lisbon · LPFR Faro</div></div>
           <div class="ctl"><label for="cond">Patient condition</label><select id="cond"><option value="stemi">Heart attack (STEMI)</option><option value="stroke">Stroke</option><option value="trauma">Major trauma</option></select></div>
-          <div class="chips" role="group" aria-label="Data sources">
+          <div class="chips" role="group" aria-label="Data sources and links">
             <button class="chip" type="button" data-src="status" aria-pressed="true"><i></i>Airport status</button>
             <button class="chip" type="button" data-src="caps" aria-pressed="true"><i></i>Hospital capabilities</button>
             <button class="chip" type="button" data-src="hems" aria-pressed="true"><i></i>Air-ambulance range</button>
             <button class="chip" type="button" data-src="haz" aria-pressed="false"><i></i>Hazards</button>
+            <button class="chip" type="button" data-src="iris" aria-pressed="false"><i></i>IRIS² link</button>
           </div>
           <div id="opts" style="display:grid;gap:10px"></div>
-          <div class="legend"><span><i style="background:#5aa2e6"></i>Flight</span><span><i style="background:#f2b84b"></i>Holding</span><span><i style="background:#9ee2c4"></i>Transfer</span><span><i style="background:#fff;width:2px"></i>Treatment target</span><span id="hazLeg" hidden><i style="background:#ff7a45"></i>Hazard delay</span></div>
+          <div class="legend"><span><i style="background:#5aa2e6"></i>Flight</span><span><i style="background:#f2b84b"></i>Holding</span><span><i style="background:#9ee2c4"></i>Transfer</span><span><i style="background:#fff;width:2px"></i>Treatment target</span><span id="hazLeg" hidden><i style="background:#ff7a45"></i>Hazard delay</span><span id="irisLeg" hidden><i style="background:#b69cff"></i>IRIS² link</span></div>
           <p id="hazSrc" hidden style="font-size:13px;color:#9fb3c2;margin:0">Hazards: EFFIS / Copernicus EMS and GDACS. Scenario hazard shown: illustrative, not a real observation.</p>
+          <p id="irisSrc" hidden style="font-size:13px;color:#9fb3c2;margin:0">IRIS²: the EU's planned secure satellite constellation, services expected around 2030. This link is simulated; today the same message would go over existing aircraft satcom or ACARS.</p>
           <p class="why" id="why"></p>
+          <div class="card" id="irisCard" hidden><div class="v" style="font-weight:600">Delivery · IRIS² secure link (simulated)</div><ul class="dlv" id="irisList"></ul><p class="dlvnote">Does not depend on ground networks.</p></div>
         </div>
       </div>
     </div>
   </div>
-  <p class="note">Mock scenario: flight, patient, hospital names, capabilities and timings are illustrative. Airport positions are real. Switch a data source off to see the decision without it. Switch Hazards on to see a scenario wildfire on the Faro approach; the layer serves real EFFIS and GDACS zones.</p>
+  <p class="note">Mock scenario: flight, patient, hospital names, capabilities and timings are illustrative. Airport positions are real. Switch a data source off to see the decision without it. Switch Hazards on to see a scenario wildfire on the Faro approach; the layer serves real EFFIS and GDACS zones. Switch IRIS² link on to see who receives the answer over a simulated EU secure satellite link.</p>
 </div></header>
 
 <section class="band" id="problem"><div class="wrap">
@@ -172,6 +176,7 @@ footer .wrap{display:flex;gap:20px;flex-wrap:wrap;justify-content:space-between;
         <div class="src"><b>Captain's iPad</b><span>Ranked airports, hospital, transfer mode</span></div>
         <div class="src"><b>Airline operations</b><span>Same view, to pre-alert handling and ambulance</span></div>
         <div class="src"><b>Agents and tools</b><span>REST, MCP and webhook API</span></div>
+        <div class="src"><b>Secure delivery</b><span>EU IRIS² satellite link (planned; simulated in this demo)</span></div>
       </div>
     </div>
   </div>
@@ -195,6 +200,7 @@ footer .wrap{display:flex;gap:20px;flex-wrap:wrap;justify-content:space-between;
     <li>Air-ambulance availability depends on weather, daylight and crew; the range ring is an upper bound.</li>
     <li>Holding estimates come from live traffic patterns and can lag sudden changes by about a minute.</li>
     <li>Hazard zones show burnt areas and satellite-detected fires with a delay of hours; the penalties in this demo are illustrative assumptions.</li>
+    <li>IRIS² is not in service yet (expected around 2030); the delivery link in the demo is simulated.</li>
   </ul>
   <div style="margin-top:28px"><a class="btn primary" href="#demo">Back to the demo</a></div>
 </div></section>
@@ -209,7 +215,7 @@ const HEMS=HOSP.filter(h=>h.heli).map(h=>({n:h.n,lat:h.lat,lon:h.lon,d:h.at||[h.
 const TRACK=[[39.3,-14.6],[38.55,-12.9],[37.95,-11.2],[37.7,-10.35],[37.5,-9.7]],PLAN=[[37.5,-9.7],[37.3,-8.6],[37.05,-7.4]];
 const COAST=[[42.1,-8.9],[41.87,-8.87],[41.4,-8.78],[41.18,-8.68],[40.95,-8.65],[40.64,-8.75],[40.15,-8.87],[39.75,-9.03],[39.6,-9.07],[39.36,-9.4],[39.1,-9.38],[38.78,-9.5],[38.69,-9.42],[38.68,-9.24],[38.72,-9.12],[38.9,-8.98],[38.74,-8.96],[38.66,-9.08],[38.62,-9.2],[38.41,-9.21],[38.48,-8.95],[38.44,-8.8],[38.3,-8.78],[37.95,-8.87],[37.7,-8.8],[37.4,-8.82],[37.02,-8.99],[37.08,-8.67],[37.1,-8.25],[37.0,-7.95],[37.12,-7.62],[37.17,-7.4],[36.9,-6.9],[36.6,-6.3],[42.1,-6.3]];
 const NAMES={stemi:'heart attack',stroke:'stroke',trauma:'major trauma'},TARGET={stemi:120,stroke:120,trauma:60};
-const st={cond:'stemi',status:true,caps:true,hems:true,haz:false,t:1};
+const st={cond:'stemi',status:true,caps:true,hems:true,haz:false,iris:false,t:1};
 // Hazard zones. This record is a labelled scenario (real:false); a real EFFIS/GDACS snapshot would use the same shape with real:true.
 const HAZ=[{id:'scenario-wf-monchique',kind:'wildfire',status:'active',severity:'high',name:'Scenario wildfire, Serra de Monchique',area_ha:22300,
   poly:[[37.40,-8.62],[37.38,-8.50],[37.30,-8.46],[37.25,-8.55],[37.28,-8.66],[37.35,-8.68]], // [lat,lon]
@@ -313,9 +319,21 @@ function renderOpts(){
   document.getElementById('why').textContent=why;
   return {R,win};
 }
+function renderIris(win){
+  const on=st.iris;
+  document.getElementById('irisCard').hidden=!on;document.getElementById('irisSrc').hidden=!on;document.getElementById('irisLeg').hidden=!on;
+  if(!on)return;
+  const rows=[['Cockpit EFB','Ranked airports + evidence'],['Airline operations','Same view: ranked airports + evidence']];
+  if(win){const b=win.best,id=win.a.id;
+    rows.push([`Receiving hospital ${b.h.n}`,`Pre-alert for ${NAMES[st.cond]}, ETA about ${win.total} min`]);
+    rows.push(b.mode==='helicopter'?[`Air ambulance at ${id}`,`Meet on arrival; helicopter transfer to ${b.h.n}`]:[`Ambulance at ${id}`,`Meet on arrival; ground transfer to ${b.h.n}`]);
+  }
+  document.getElementById('irisList').innerHTML=rows.map(([t,d])=>`<li><b>${esc(t)}</b>${esc(d)} · <span>delivered · end-to-end encrypted</span></li>`).join('')+(win?'':'<li class="none">No receiving hospital selected yet</li>');
+}
 const svg=document.getElementById('map');
 function draw(){
   const {R,win}=renderOpts();
+  renderIris(win);
   const W=svg.clientWidth,H=svg.clientHeight;if(!W||!H)return;
   const lon0=-13.4,lon1=-6.4,lat0=35.9,lat1=40.6,c=Math.cos(38.4*Math.PI/180);
   const s=Math.min(W/((lon1-lon0)*c),H/(lat1-lat0)),ox=(W-(lon1-lon0)*c*s)/2,oy=(H-(lat1-lat0)*s)/2;
@@ -331,6 +349,15 @@ function draw(){
     if(!narrow){const low=z.poly.reduce((m,v)=>v[0]<m[0]?v:m,z.poly[0]);o+=`<text x="${X(low[1])}" y="${Y(low[0])+18}" fill="#ffb08a" font-size="12" font-weight="600" text-anchor="middle" paint-order="stroke" stroke="#0f2a3f" stroke-width="4">Scenario wildfire · Monchique</text>`}
   }
   if(st.hems)for(const b of HEMS)o+=`<circle cx="${X(b.d[1])}" cy="${Y(b.d[0])}" r="${rpx(b.r)}" fill="#5aa2e6" fill-opacity=".06" stroke="#5aa2e6" stroke-opacity=".7" stroke-dasharray="6 5"/>`;
+  if(st.iris){
+    const px=X(P[1]),py=Y(P[0]),sx=Math.max(56,Math.min(W-56,px)),sy=26;
+    const ln=(x2,y2)=>`<line x1="${sx.toFixed(1)}" y1="${sy}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#b69cff" stroke-width="1.6" stroke-dasharray="4 5" stroke-opacity=".9"/>`;
+    o+=ln(px,py);
+    if(win){const hp=win.best.h.at||[win.best.h.lat,win.best.h.lon];
+      o+=ln(X(hp[1]),Y(hp[0]))+ln(X(win.a.lon),Y(win.a.lat))}
+    o+=`<g transform="translate(${sx.toFixed(1)},${sy})"><rect x="-19" y="-3" width="12" height="6" rx="1" fill="#8f73e6" stroke="#0b1620" stroke-width="1.2"/><rect x="7" y="-3" width="12" height="6" rx="1" fill="#8f73e6" stroke="#0b1620" stroke-width="1.2"/><rect x="-5" y="-5" width="10" height="10" rx="2" fill="#b69cff" stroke="#0b1620" stroke-width="1.4"/></g>`;
+    if(!narrow){const right=sx<W-170;o+=`<text x="${(right?sx+24:sx-24).toFixed(1)}" y="${sy+4}" fill="#cbb8ff" font-size="12" font-weight="600" text-anchor="${right?'start':'end'}" paint-order="stroke" stroke="#0f2a3f" stroke-width="4">IRIS² · simulated</text>`}
+  }
   const route=[...TRACK.slice(0,-1).filter((_,i,a)=>true),P];
   o+=`<polyline points="${PLAN.map(pt).join(' ')}" fill="none" stroke="#c9d6df" stroke-opacity=".45" stroke-width="2" stroke-dasharray="3 6"/>`;
   o+=`<polyline points="${TRACK.map(pt).join(' ')}" fill="none" stroke="#c9d6df" stroke-width="2.4"/>`;

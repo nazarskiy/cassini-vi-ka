@@ -289,3 +289,29 @@ Read this honestly: the zone in the end-to-end run was chosen by us after the 12
 **Is the tanker alert real?** Yes for the end-to-end run: real AIS positions matched to real OpenSanctions entries, through real signed webhooks. The fallback replay (SEC-DEMO, MMSI 999000001) is synthetic and labelled.
 **Can I watch the Baltic / my port?** Inside Digitraffic coverage, add a port or custom zone in seconds. Outside it, no AIS feed; a commercial AIS licence would be the next step.
 **Why did you pick 30 nm?** 12 nm port zones matched no listed vessel at snapshot time; ships wait and transit in the approaches. We report both numbers.
+
+---
+
+## 13. IRIS² secure delivery (roadmap; simulated in LifeGuard)
+
+### 13.1 Story
+- Copernicus detects (Sentinel imagery and EMS hazard zones feed our events and LifeGuard's hazard chip). Galileo positions (the aircraft positions in ADS-B come from the aircraft's own GNSS receivers; we do not process Galileo signals ourselves). IRIS² would deliver: the answer reaches the cockpit, the airline and the receiving hospital over an EU link. That is the full EU space stack in one scenario.
+- Resilience: when ground networks fail or are degraded (outage, disaster, jamming of terrestrial links), a satellite path still carries the pre-alert. This fits "Space for Peace and Resilience".
+- IRIS² (Infrastructure for Resilience, Interconnectivity and Security by Satellite) is an EU programme for a multi-orbit constellation with governmental and commercial services; services are expected around 2030.
+
+### 13.2 What the demo shows
+- A chip "IRIS² link" (default off, labelled simulated everywhere). On: a satellite glyph and dashed violet lines from the aircraft to the winning hospital and airport, and a Delivery card: cockpit EFB, airline operations, receiving hospital (pre-alert and ETA), ambulance or air ambulance at the winning airport. Each row reads "delivered, end-to-end encrypted".
+- The ranking does not change with the chip: IRIS² is the channel, not a data source.
+
+### 13.3 Honest limits
+- IRIS² is not in service until about 2030. The link in the demo is a drawing and a text card; nothing is sent over any satellite.
+- No IRIS² API exists, so there is nothing to integrate or fetch today. We claim no partnership and no access.
+- Airliners already have commercial satcom and ACARS; the same message could be sent that way today. IRIS² would add a sovereign, encrypted EU option, not a new capability that does not exist.
+- We do not use Galileo directly; ADS-B positions come from the aircraft's GNSS, which may include Galileo.
+- The recipients and the "end-to-end encrypted" wording describe the intended design in the simulation, not a tested system.
+
+### 13.4 Q&A
+**Is IRIS² live?** No. Services are expected around 2030. The demo labels the link as simulated.
+**Why not just Inmarsat or Iridium?** Those work today and an airliner can use them for this message; we would use them first. IRIS² is the roadmap option for a European, governmental-grade, resilient link. The product value (the ranked answer) does not depend on which link carries it.
+**What would integration take?** A delivery adapter behind the existing webhook and A2A push: the layer already sends signed, at-least-once pushes; an IRIS² (or satcom, or ACARS) gateway would be one more subscriber. No claim of partnership; it needs access to a service that does not exist yet.
+**Does the chip change the recommendation?** No. The ranking is identical with it on or off.

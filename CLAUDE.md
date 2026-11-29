@@ -24,6 +24,9 @@ On top of it, build a **watchlist-alerts app** that uses only the layer's public
 **Judging:** a third of the score is team fit; business value and the pitch also count. Show a concrete user, real metrics and honest limits.
 
 ## 3. Current state (update after every task)
+- **29 Nov, 11:20** (IRIS², T38; user ask "add IRIS² to the project", option B):
+  - LifeGuard landing: "IRIS² link" chip (default off) draws a labelled simulated EU secure-satellite link (aircraft → satellite → winning hospital and airport) and a "Delivery" card (cockpit EFB, airline ops, hospital pre-alert with ETA, ambulance/air ambulance). Ranking unchanged. "Secure delivery" box in How it works, limits bullet.
+  - PITCH.md §13: story (Copernicus detects, GNSS positions, IRIS² delivers), honest limits (not in service until ~2030, no API, commercial satcom exists today), Q&A. No layer or Contract change.
 - **29 Nov, 10:20** (hazard zones, T35–T37, Contract §4.8; business ask "fetch dangerous potential areas from space data", shown on LifeGuard too):
   - New `seclayer.hazards`: EFFIS burnt areas (`modis.ba.poly.month`, last 30 days), GDACS wildfire/flood alerts with footprints, CEMS Rapid Mapping activations (area of interest). `python -m seclayer.hazards fetch` (~33 s) → `data/hazards.parquet`; live runner refreshes every 15 min (`--no-hazards`); `hazards` feed in `/v1/status`.
   - Real fetch 29 Nov: 346 records (EFFIS 325, GDACS 14 floods, CEMS 7); 4 active (floods IT/HR/SI, one PT burnt area). No European GDACS wildfires right now. A recent GDACS "Flood in Portugal" footprint contains LPFR (distance 0).
@@ -355,6 +358,7 @@ Approved 28 Nov.
 | T36b | Hazards A2A skill `find_hazards` + text phrases | T36a | [T36](specs/T36-hazards-api.md) | done | §4.8; A2A 176 passed (63 old parser tests unchanged, golden explain unchanged); full suite 1750 passed, 5 skipped |
 | T37a | LifeGuard landing hazard chip (default off), scenario Monchique wildfire zone, degraded ranking | – | [T37](specs/T37-hazards-ui.md) | done | §4.8; spec approved after 2 rounds. 4 tests; headless (system Chrome) 1280 + 400 px: 0 JS errors, no overflow. STEMI t=1: chip off LPFR 65 vs LPPT 71; on LPFR 75 → LPPT |
 | T37b | Alerts board "Hazards" layer + event detail "Nearby hazards" via proxy | T36 | [T37](specs/T37-hazards-ui.md) | done | §4.8. Alerts pytest 200 passed, 1 skipped; node 70 passed; headless vs fake layer 25/25; orchestrator e2e vs real layer + real data: 333 hazards drawn, 0 JS errors |
+| T38 | LifeGuard "IRIS² link" chip (simulated EU secure-satellite delivery: map link + Delivery card, ranking unchanged) + PITCH.md §13 | – | [T38](specs/T38-iris2-link.md) | done | User ask 29 Nov "add IRIS² to the project", option B (pitch + landing only, no Contract change). IRIS² not in service (~2030), no API: everything labelled simulated. Spec approved by orchestrator (no separate reviewer, deadline). 9 static tests (landing 13 passed); headless system Chrome 1280 + 400 px 36/36: ranking identical chip on/off for all conditions, 0 JS errors, no overflow |
 
 ## 6. Repo map
 - [CLAUDE.md](CLAUDE.md): project context, Contract, current state, task board.
