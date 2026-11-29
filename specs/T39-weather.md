@@ -159,7 +159,14 @@ APPROVE (orchestrator, 29 Nov 12:37; no separate reviewer, deadline). Writer's c
 <filled in by the reviewer: verdict + numbered issues>
 
 ## Deviations
-<filled in by the implementer>
+- `fetch_metars` gains a keyword `points: Mapping[str, (lon, lat)]` (registry points; fallback: lat/lon in the METAR object), because `parse_metar` needs the registry point and the specified signature had none.
+- Registry sites carry `.lat`/`.lon` (no `.point`); `run_fetch`/`run_backfill` read `.point` if present, else `(lon, lat)`.
+- `write_records` takes an extra keyword `now` (default `utcnow`) for the 14-day pruning; `testing.write_weather_parquet` uses `FIXED_NOW`.
+- `WeatherStore.sites()` added (sorted site codes with records) for tests/T40; `WeatherRecord.point` is stored as `lon`/`lat` columns.
+- `weather_meta.json` also carries `schema: 1`; `run_fetch` keeps the previous `era5` meta entry, `run_backfill` keeps `metar`/`openmeteo`.
+- CLI is read-only on the registry: an existing `data/sites.json` is only read (verified: mtime and size unchanged after `fetch`/`backfill`); if it is missing, the seed set is built in a temp dir so the CLI never creates it. `stats` takes `--data-dir` like the other commands.
+- Real run 29 Nov: `backfill` found 5 stored events, all newer than now - 5 days, so ERA5 was skipped (0 rows, status `skipped`); the ERA5 path is covered only by the offline test.
+- Tests: 6 spec items as 21 test cases (parametrised `assess` table counts as one item).
 
 # Part T40: weather exposure (REST, context, status, MCP, A2A)
 
