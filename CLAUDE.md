@@ -24,6 +24,13 @@ On top of it, build a **watchlist-alerts app** that uses only the layer's public
 **Judging:** a third of the score is team fit; business value and the pitch also count. Show a concrete user, real metrics and honest limits.
 
 ## 3. Current state (update after every task)
+- **29 Nov, 10:20** (hazard zones, T35–T37, Contract §4.8; business ask "fetch dangerous potential areas from space data", shown on LifeGuard too):
+  - New `seclayer.hazards`: EFFIS burnt areas (`modis.ba.poly.month`, last 30 days), GDACS wildfire/flood alerts with footprints, CEMS Rapid Mapping activations (area of interest). `python -m seclayer.hazards fetch` (~33 s) → `data/hazards.parquet`; live runner refreshes every 15 min (`--no-hazards`); `hazards` feed in `/v1/status`.
+  - Real fetch 29 Nov: 346 records (EFFIS 325, GDACS 14 floods, CEMS 7); 4 active (floods IT/HR/SI, one PT burnt area). No European GDACS wildfires right now. A recent GDACS "Flood in Portugal" footprint contains LPFR (distance 0).
+  - Exposure: REST `/v1/hazards`, `/v1/hazards/geojson`, `/v1/hazards/{id}`, context `hazards`, MCP `find_hazards`, explain "Nearby hazards", A2A `find_hazards` + text (`hazards near LPFR`, `fires near FIHEL`, `floods near EKCH`).
+  - Alerts board "Hazards" layer + event detail list. LifeGuard: "Hazards" chip (default off) with a labelled scenario Monchique wildfire; chip on flips STEMI from LPFR (65) to LPPT (71 vs 75).
+  - Orchestrator e2e on this Mac (layer `--no-ais` on real `data/` + alerts app): all hazard endpoints 200, proxy 346 features, board 333 drawn, 0 JS errors. Screenshot in session scratchpad `e2e/board-hazards-pt.png`.
+  - Suite: 1750 passed, 5 skipped; alerts JS 70.
 - **28 Nov, 15:50** (live sites: airports + seaports, T18–T26; business ask "monitor different ports and airports in real time"):
   - Contract §4.5 approved and implemented. The layer now has:
     - a runtime site registry (`data/sites.json`; 7 seed airfields, 8 seed ports; catalogs of 754 EU airfields and 17 ports);
@@ -347,7 +354,7 @@ Approved 28 Nov.
 | T36a | Hazards REST `/v1/hazards*`, context `hazards`, MCP `find_hazards`, explain "Nearby hazards" | T35a | [T36](specs/T36-hazards-api.md) | done | §4.8; spec approved (reviewer round 1 + orchestrator round 2). tests/api + tests/a2a 429 passed (A2A golden explain unchanged); full suite 1626 passed, 5 skipped |
 | T36b | Hazards A2A skill `find_hazards` + text phrases | T36a | [T36](specs/T36-hazards-api.md) | done | §4.8; A2A 176 passed (63 old parser tests unchanged, golden explain unchanged); full suite 1750 passed, 5 skipped |
 | T37a | LifeGuard landing hazard chip (default off), scenario Monchique wildfire zone, degraded ranking | – | [T37](specs/T37-hazards-ui.md) | done | §4.8; spec approved after 2 rounds. 4 tests; headless (system Chrome) 1280 + 400 px: 0 JS errors, no overflow. STEMI t=1: chip off LPFR 65 vs LPPT 71; on LPFR 75 → LPPT |
-| T37b | Alerts board "Hazards" layer + event detail "Nearby hazards" via proxy | T36 | [T37](specs/T37-hazards-ui.md) | implemented | §4.8; coded against T36 spec with a fake layer. Alerts pytest 200 passed, 1 skipped; node 70 passed; headless vs fake layer 25/25. Check vs real layer pending T36a |
+| T37b | Alerts board "Hazards" layer + event detail "Nearby hazards" via proxy | T36 | [T37](specs/T37-hazards-ui.md) | done | §4.8. Alerts pytest 200 passed, 1 skipped; node 70 passed; headless vs fake layer 25/25; orchestrator e2e vs real layer + real data: 333 hazards drawn, 0 JS errors |
 
 ## 6. Repo map
 - [CLAUDE.md](CLAUDE.md): project context, Contract, current state, task board.
