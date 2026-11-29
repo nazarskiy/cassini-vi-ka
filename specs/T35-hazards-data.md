@@ -302,4 +302,12 @@ Applied all 10 review items: (1) default order and keyset cursor defined in "Sto
 APPROVE. Revision 1 resolves items 1–10; interfaces fixed as listed under Store behaviour.
 
 ## Deviations
-<filled in by the implementer>
+T35a (29 Nov, implementer):
+- `read_records(path, now=None)` has an optional `now` (default real clock) because the Parquet has no status column; status in returned hazards is computed at `now`. Never raises (missing/corrupt -> `[]`).
+- `compute_status`, `ACTIVE_H`, `RECENT_D`, `MAX_AGE_D`, `KINDS`, `STATUSES` live in `model.py`; `to_iso_z` is imported there from `facilities.model`.
+- `HazardQuery` also rejects an inverted bbox (minLon > maxLon or minLat > maxLat) with `ValueError`.
+- `nearest()` returns hits without geometry; it raises `ValueError` for `radius_km` outside (0, 500]. `query()` and `nearest()` do not call `reload_if_changed()` themselves (as `FacilityStore`); T36 calls it.
+- `near` prefilter pads the radius by 2 % + 1 m so projection error cannot drop a boundary hit; the exact distance check uses the rounded (3 dp) distance.
+- `simplify_geometry`: rings already within `max_vertices` are only rounded and de-duplicated (Douglas-Peucker runs only when a ring is over the cap); `max_vertices` is per ring and clamped to >= 4.
+- `testing.py` adds `square_polygon(lon, lat, half_deg=0.05)` and `FARO`; `make_hazard(geometry=None)` derives `point` from `point` or Faro.
+- Rows in the Parquet with null required columns, an unknown kind or an unknown source name are skipped on load.
