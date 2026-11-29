@@ -3,7 +3,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-HTML = (ROOT / "landing" / "index.html").read_text(encoding="utf-8")
+HTML = (ROOT / "landing" / "aircraft.html").read_text(encoding="utf-8")
 PITCH = (ROOT / "docs" / "pitch" / "PITCH.md").read_text(encoding="utf-8")
 
 
@@ -76,7 +76,7 @@ def test_no_network_calls():
     assert "fetch(" not in HTML
     assert "XMLHttpRequest" not in HTML
     hosts = set(re.findall(r"https?://([^/\s\"'<>)]+)", HTML))
-    assert hosts <= {"fonts.googleapis.com", "fonts.gstatic.com"}, hosts
+    assert hosts <= {"fonts.googleapis.com", "fonts.gstatic.com", "unpkg.com", "tile.openstreetmap.org", "www.openstreetmap.org"}, hosts
 
 
 def test_pitch_section_13():

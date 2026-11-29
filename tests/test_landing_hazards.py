@@ -2,7 +2,7 @@
 import re
 from pathlib import Path
 
-HTML = (Path(__file__).resolve().parent.parent / "landing" / "index.html").read_text(encoding="utf-8")
+HTML = (Path(__file__).resolve().parent.parent / "landing" / "aircraft.html").read_text(encoding="utf-8")
 
 
 def test_hazard_chip_default_off():

@@ -1,450 +1,206 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>LifeGuard</title>
-<script>if(new URLSearchParams(location.search).has('embed'))document.documentElement.classList.add('embedded')</script>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<title>SECLAYER — data layer and aircraft simulation</title>
 <style>
-/* VOICE occasion, but clinical: a landing for a cockpit medical-diversion aid, calm and exact
-   IDEA an aeronautical chart and the pilot's electronic flight bag (iPad) with the magenta route line
-   PICTURE the EFB itself: night chart of the Portuguese coast, the flight, air-ambulance range rings, ranked diversions
-   COLOUR white ground, chart ink, aero-chart blue as support, magenta for route and recommendation
-   TYPE Barlow Semi Condensed (avionics/signage lettering) + Inter
-   LAYOUT nav; title across the top with the EFB full width beneath; then problem, method, data, users, limits, footer; phone stacks map above ranking */
-:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a1219);--ink:light-dark(#0c1a24,#e6edf2);--mute:light-dark(#4f606d,#9fb0bd);--line:light-dark(#d9e1e7,#22313c);--blue:light-dark(#1663b0,#5aa2e6);--blue-f:light-dark(#e8f1fa,#0f2233);--mag:light-dark(#c0187a,#ff5cb4);--panel:light-dark(#f4f7f9,#101b24)}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
-*{box-sizing:border-box;min-width:0}
-html{scroll-padding-top:72px}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
-h1,h2,h3{font-family:"Barlow Semi Condensed",Inter,sans-serif;font-weight:600;letter-spacing:-.01em;line-height:1.05;text-wrap:balance;margin:0}
-h1{font-size:clamp(34px,5vw,54px)}
-h2{font-size:clamp(28px,3.4vw,40px)}
-h3{font-size:22px}
-p{margin:0}
-a{color:var(--blue)}
-.wrap{max-width:1240px;margin:0 auto}
-.band{padding:clamp(28px,4vw,64px) max(5vw,16px)}
-nav{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
-nav .wrap{display:flex;align-items:center;gap:20px;flex-wrap:wrap;padding:12px max(5vw,16px)}
-.brand{display:flex;align-items:center;gap:10px;font:700 22px "Barlow Semi Condensed",sans-serif;color:var(--ink);text-decoration:none;margin-right:auto}
-nav .links{display:flex;gap:18px;flex-wrap:wrap}
-nav .links a{color:var(--ink);text-decoration:none;font-size:15px;padding:10px 0}
-nav .links a:hover{color:var(--mag)}
-.hero{padding-bottom:0}
-.hero .lead{font-size:18px;color:var(--mute);max-width:62ch;margin-top:16px}
-.hero .top{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:32px;align-items:end}
-.btn{display:inline-flex;align-items:center;min-height:44px;padding:0 18px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:600 15px Inter,sans-serif;cursor:pointer;text-decoration:none}
-.btn.primary{background:var(--mag);border-color:var(--mag);color:#fff}
-.btn:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
-.ctas{display:flex;gap:12px;flex-wrap:wrap;justify-content:flex-end}
-/* the iPad */
-.ipad{margin-top:28px;background:#11171c;border-radius:34px;padding:18px;box-shadow:0 1px 0 #2b343c inset,0 24px 60px -30px rgba(0,0,0,.55)}
-.screen{background:#0b1620;border-radius:18px;overflow:hidden;color:#e4edf3;display:grid;grid-template-rows:auto 1fr}
-.sbar{display:flex;gap:14px;align-items:center;padding:8px 16px;font:500 13px Inter,sans-serif;color:#9fb3c2;border-bottom:1px solid #1d2c38;flex-wrap:wrap}
-.sbar b{color:#e4edf3;font-weight:600}
-.sbar .alert{margin-left:auto;color:#fff;background:#d4322c;border-radius:6px;padding:3px 10px;font-weight:600}
-.efb{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(350px,1fr);align-items:start}
-.fig{position:relative;height:760px;background:#0f2a3f;isolation:isolate}
-.basemap,.fig>svg{position:absolute;inset:0;width:100%;height:100%}
-.basemap{z-index:0;background:#0f2a3f}
-.fig>svg{z-index:1;pointer-events:none}
-.map-attribution{position:absolute;z-index:2;right:0;bottom:0;padding:3px 6px;border-radius:4px 0 0;background:rgba(5,15,23,.82);font:10px/1.3 Inter,system-ui,sans-serif;color:#d8e4ec}
-.map-attribution a{color:#9bc9ef}
-.leaflet-container{font:12px Inter,system-ui,sans-serif;background:#0f2a3f}
-.leaflet-control-attribution{font-size:10px!important;background:rgba(5,15,23,.8)!important;color:#d8e4ec!important}
-.leaflet-control-attribution a{color:#9bc9ef!important}
-.fig.chart-fallback .basemap{display:none}
-.fig.chart-fallback .map-attribution{display:none}
-.side{border-left:1px solid #1d2c38;padding:16px;display:flex;flex-direction:column;gap:14px}
-.card{background:#102231;border:1px solid #1f3447;border-radius:10px;padding:12px 14px}
-.card .k{font-size:13px;color:#9fb3c2}
-.card .v{font-size:15px}
-.ctl{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-.ctl label{font-size:13px;color:#9fb3c2}
-select{font:16px Inter,sans-serif;min-height:44px;border-radius:8px;border:1px solid #2c4559;background:#0b1620;color:#e4edf3;padding:0 10px}
-.chips{display:flex;gap:8px;flex-wrap:wrap}
-.chip{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 12px;border-radius:18px;border:1px solid #2c4559;background:#0b1620;color:#9fb3c2;font:500 13px Inter,sans-serif;cursor:pointer}
-.chip[aria-pressed=true]{background:#13324c;border-color:#5aa2e6;color:#e4edf3}
-.chip i{width:8px;height:8px;border-radius:50%;background:currentColor;display:block}
-.opt{border:1px solid #1f3447;border-radius:10px;padding:12px 14px;display:grid;gap:8px;background:#0e1d2a}
-.opt.best{border-color:#ff5cb4;box-shadow:0 0 0 1px #ff5cb4 inset}
-.opt .row{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
-.opt .ap{font:600 20px "Barlow Semi Condensed",sans-serif}
-.opt .tot{margin-left:auto;font:700 30px "Barlow Semi Condensed",sans-serif;white-space:nowrap}
-.opt .tot small{font:500 13px Inter,sans-serif;color:#9fb3c2}
-.tag{font:600 12px Inter,sans-serif;background:#ff5cb4;color:#2a0718;border-radius:5px;padding:2px 8px}
-.bar{position:relative;display:flex;height:14px;border-radius:4px;overflow:hidden;background:#15283a}
-.bar span{display:block;height:100%}
-.bar .target{position:absolute;top:-3px;bottom:-3px;width:2px;background:#fff}
-.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;color:#9fb3c2}
-.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
-.why{font-size:14px;color:#c9d6df}
-.note{font-size:13px;color:var(--mute);margin-top:10px}
-.dlv{list-style:none;margin:10px 0 8px;padding:0;display:grid;gap:8px}.dlv li{font-size:13px;color:#c9d6df}.dlv li b{display:block;font-size:14px;color:#e4edf3}.dlv li span{color:#b69cff}.dlv li.none{color:#9fb3c2}.dlvnote{font-size:13px;color:#9fb3c2;margin:0}
-/* sections */
-.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;margin-top:28px}
-.stat b{display:block;font:700 clamp(38px,5vw,56px)/1 "Barlow Semi Condensed",sans-serif;color:var(--blue)}
-.stat p{color:var(--mute);margin-top:8px}
-.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:40px;align-items:start}
-.flow{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr);gap:14px;align-items:center;margin-top:28px}
-.col{display:grid;gap:10px}
-.src{border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:var(--panel)}
-.src b{display:block;font-size:15px}
-.src span{font-size:13px;color:var(--mute)}
-.engine{border-radius:12px;padding:18px;background:var(--blue);color:#fff}
-.engine b{font:600 24px "Barlow Semi Condensed",sans-serif;display:block;margin-bottom:6px}
-.arrow{font:600 28px "Barlow Semi Condensed",sans-serif;color:var(--mag)}
-.blueband{background:var(--blue-f)}
-.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px;margin-top:24px}
-.three h3{margin-bottom:8px}
-.three p{color:var(--mute)}
-ul.lim{margin:20px 0 0;padding-left:20px;display:grid;gap:8px;max-width:75ch}
-footer{border-top:1px solid var(--line)}
-footer .wrap{display:flex;gap:20px;flex-wrap:wrap;justify-content:space-between;color:var(--mute);font-size:14px}
-@media(max-width:900px){.efb{grid-template-columns:minmax(0,1fr)}.side{border-left:0;border-top:1px solid #1d2c38}.fig{height:560px}.flow{grid-template-columns:minmax(0,1fr)}.arrow{transform:rotate(90deg);justify-self:center}.split{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:720px){.hero .top{grid-template-columns:minmax(0,1fr)}.ctas{justify-content:flex-start}.three,.stats{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:600px){.ipad{padding:8px;border-radius:20px}.screen{border-radius:14px}.fig{height:480px}nav .links{display:none}}
-@media(prefers-reduced-motion:reduce){*{transition:none!important}}
-.embedded body{background:#08131d}
-.embedded nav,.embedded .hero .top,.embedded .hero>.wrap>.note,.embedded #problem,.embedded #how,.embedded #users,.embedded #limits,.embedded footer{display:none!important}
-.embedded .hero{padding:0}.embedded .hero .wrap{max-width:none}.embedded .ipad{margin:0;box-shadow:none;border-radius:16px;padding:8px}.embedded .screen{border-radius:11px}
+:root {
+  font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  color: #101010;
+  background: #fff;
+  --accent: #002FA7;
+  --ink: #101010;
+  --muted: #5c5c5c;
+  --line: #d1d1d1;
+  --soft: #f7f7f8;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 86px; }
+body { margin: 0; min-width: 320px; background: #fff; }
+button, a { font: inherit; }
+a { color: inherit; }
+.wrap { max-width: 1320px; margin: auto; padding: 0 34px; }
+.topbar { position: sticky; top: 0; z-index: 10; background: #fff; border-bottom: 1px solid var(--ink); }
+.topbar .wrap { display: flex; align-items: center; gap: 28px; min-height: 72px; }
+.brand { font-size: 17px; font-weight: 800; letter-spacing: .035em; text-decoration: none; white-space: nowrap; }
+.brand-mark { display: inline-grid; place-items: center; width: 29px; height: 29px; margin-right: 10px; border: 2px solid var(--accent); color: var(--accent); font-weight: 800; }
+.topbar nav { display: flex; gap: 19px; margin-left: auto; font-size: 13px; }
+.topbar nav a { text-decoration: none; }
+.topbar nav a:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 4px; }
+.eyebrow { color: var(--accent); font-size: 11px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
+.hero { padding: 82px 0 68px; }
+.hero .wrap { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(280px, .8fr); column-gap: 7%; }
+.hero .eyebrow { grid-column: 1 / -1; margin-bottom: 27px; }
+.hero h1 { grid-column: 1; grid-row: 2 / 4; margin: 0; font-size: clamp(52px, 6vw, 91px); font-weight: 760; line-height: .97; letter-spacing: -.065em; }
+.hero h1 em { font-style: normal; color: var(--accent); }
+.hero p { grid-column: 2; grid-row: 2; align-self: end; max-width: 440px; margin: 0; font-size: 17px; line-height: 1.6; }
+.hero p strong { display: block; margin-bottom: 13px; color: var(--accent); font-size: 24px; line-height: 1.15; letter-spacing: -.035em; }
+.hero-actions { grid-column: 2; grid-row: 3; display: flex; gap: 11px; flex-wrap: wrap; align-self: start; margin-top: 28px; }
+.button { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 10px 15px; border: 1px solid var(--ink); background: #fff; color: var(--ink); text-decoration: none; cursor: pointer; font-weight: 700; font-size: 13px; }
+.button.primary { border-color: var(--accent); background: var(--accent); color: #fff; }
+.button:hover { border-color: var(--accent); color: var(--accent); }
+.button.primary:hover { background: #fff; color: var(--accent); }
+button:focus-visible, a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding-bottom: 76px; }
+.fact { min-height: 128px; padding: 19px 25px 17px 0; border-top: 1px solid var(--ink); border-bottom: 1px solid var(--ink); }
+.fact + .fact { padding-left: 25px; border-left: 1px solid var(--line); }
+.fact strong { display: block; font-size: 26px; line-height: 1.12; letter-spacing: -.04em; }
+.fact span { display: block; max-width: 330px; margin-top: 11px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.demo-section { padding: 0 0 90px; }
+.section-head { display: flex; justify-content: space-between; align-items: end; gap: 20px; margin-bottom: 24px; }
+.section-head h2, .section h2 { margin: 8px 0 0; font-size: clamp(31px, 3.25vw, 48px); font-weight: 750; line-height: 1.05; letter-spacing: -.05em; }
+.replay-label { padding: 7px 0 7px 13px; border-left: 3px solid var(--accent); color: var(--accent); font-size: 11px; font-weight: 800; letter-spacing: .04em; white-space: nowrap; }
+.demo { border: 1px solid var(--ink); }
+.tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); counter-reset: scenario; border-bottom: 1px solid var(--ink); }
+.tab { min-width: 0; min-height: 112px; padding: 15px 20px; border: 0; border-top: 5px solid transparent; background: #fff; color: var(--ink); text-align: left; cursor: pointer; counter-increment: scenario; font-size: 16px; font-weight: 750; line-height: 1.2; }
+.tab + .tab { border-left: 1px solid var(--line); }
+.tab::before { content: "0" counter(scenario); display: block; margin-bottom: 13px; color: var(--accent); font-size: 27px; line-height: 1; letter-spacing: -.06em; }
+.tab small { display: block; margin-top: 5px; color: var(--muted); font-size: 11px; font-weight: 500; }
+.tab[aria-selected=true] { border-top-color: var(--accent); background: var(--soft); }
+.tab:hover { background: var(--soft); }
+.scenario-top { display: flex; justify-content: space-between; align-items: start; gap: 20px; padding: 25px 26px; border-bottom: 1px solid var(--line); background: var(--soft); }
+.scenario-top h3 { margin: 0 0 7px; font-size: 24px; letter-spacing: -.035em; }
+.scenario-top p { max-width: 800px; margin: 0; color: var(--muted); font-size: 14px; line-height: 1.5; }
+.stamp { padding: 4px 0 4px 10px; border-left: 2px solid var(--accent); color: var(--accent); font-size: 11px; font-weight: 800; white-space: nowrap; }
+.flow { display: grid; grid-template-columns: 1fr 1.25fr 1fr; }
+.lane { min-width: 0; padding: 25px 26px 30px; border-right: 1px solid var(--line); }
+.lane:last-child { border-right: 0; }
+.lane-label { display: flex; align-items: center; gap: 11px; margin-bottom: 25px; color: var(--muted); font-size: 11px; font-weight: 800; letter-spacing: .075em; text-transform: uppercase; }
+.lane-label b { display: inline-block; color: var(--accent); font-size: 27px; line-height: 1; font-weight: 800; }
+.source { padding: 12px 0 14px; border-top: 1px solid var(--line); }
+.source strong { display: block; font-size: 14px; }
+.source span { display: block; margin-top: 5px; color: var(--muted); font-size: 12px; line-height: 1.48; }
+.connector { display: none; }
+.event-type { display: inline-block; padding: 5px 0; border-bottom: 2px solid var(--accent); color: var(--accent); font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+.event-title { margin: 22px 0 10px; font-size: clamp(24px, 2.6vw, 35px); line-height: 1.08; letter-spacing: -.05em; }
+.event-summary { min-height: 72px; margin: 0; font-size: 14px; line-height: 1.55; }
+.metric-row { display: grid; grid-template-columns: 1fr 1fr; margin: 25px 0; border-top: 1px solid var(--ink); border-bottom: 1px solid var(--ink); }
+.metric { padding: 12px 0; }
+.metric + .metric { padding-left: 15px; border-left: 1px solid var(--line); }
+.metric span { display: block; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+.metric strong { display: block; margin-top: 4px; font-size: 21px; letter-spacing: -.04em; }
+.evidence strong, .api span { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .07em; }
+.evidence ul { margin: 9px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.58; }
+.evidence li { margin: 4px 0; }
+.consumer { padding: 18px; border-left: 4px solid var(--accent); background: var(--soft); }
+.consumer .channel { color: var(--accent); font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; }
+.consumer h4 { margin: 12px 0 9px; font-size: 20px; line-height: 1.17; letter-spacing: -.035em; }
+.consumer p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
+.api { margin-top: 29px; }
+.api code { display: block; margin-top: 8px; padding: 12px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); color: var(--accent); font: 12px/1.55 "Helvetica Neue", Helvetica, Arial, sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; }
+#tryAircraft { width: 100%; margin-top: 23px; }
+.caveat { padding: 17px 26px; border-top: 1px solid var(--ink); font-size: 13px; line-height: 1.5; }
+.caveat strong { color: var(--accent); }
+.aircraft-demo { padding: 62px 0 95px; border-top: 1px solid var(--ink); }
+.aircraft-demo .section-head { margin-bottom: 15px; }
+.aircraft-intro { max-width: 800px; margin: 0 0 24px; color: var(--muted); font-size: 15px; line-height: 1.6; }
+.aircraft-controls { display: flex; align-items: center; gap: 16px; margin-bottom: 16px; }
+.aircraft-controls span { color: var(--muted); font-size: 13px; }
+.aircraft-frame { border: 1px solid var(--ink); background: #fff; }
+.aircraft-frame iframe { display: block; width: 100%; height: 1050px; border: 0; }
+.aircraft-note { max-width: 830px; margin: 13px 0 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
+.section { padding: 86px 0 100px; border-top: 1px solid var(--ink); }
+.section > .wrap > p { max-width: 780px; margin: 16px 0 0; color: var(--muted); font-size: 16px; line-height: 1.55; }
+.uses { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 31px; border-top: 1px solid var(--ink); border-bottom: 1px solid var(--ink); }
+.use { min-height: 235px; padding: 22px 25px 23px 0; }
+.use + .use { padding-left: 25px; border-left: 1px solid var(--line); }
+.use::before { display: block; margin-bottom: 22px; color: var(--accent); font-size: 29px; font-weight: 800; line-height: 1; }
+.use:nth-child(1)::before { content: "01"; }
+.use:nth-child(2)::before { content: "02"; }
+.use:nth-child(3)::before { content: "03"; }
+.use h3 { margin: 0 0 10px; font-size: 22px; letter-spacing: -.035em; }
+.use p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.use .state { display: block; margin-top: 21px; color: var(--accent); font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .035em; }
+.architecture { display: grid; grid-template-columns: 1fr auto 1.35fr auto 1fr; align-items: stretch; gap: 12px; margin-top: 31px; }
+.arch-box { min-height: 165px; padding: 18px 20px; border: 1px solid var(--ink); }
+.arch-box b { display: block; margin-bottom: 15px; font-size: 18px; }
+.arch-box span { color: var(--muted); font-size: 13px; line-height: 1.6; }
+.arch-box.core { border-color: var(--accent); background: var(--accent); color: #fff; }
+.arch-box.core span { color: #fff; }
+.arch-arrow { align-self: center; color: var(--accent); font-size: 24px; }
+.limits { max-width: 850px; margin: 27px 0 0; padding-left: 22px; font-size: 15px; line-height: 1.65; }
+.limits li { padding-left: 5px; margin: 10px 0; }
+footer { padding: 29px 0 35px; border-top: 1px solid var(--ink); }
+footer .wrap { display: flex; justify-content: space-between; gap: 15px; flex-wrap: wrap; color: var(--muted); font-size: 12px; }
+[hidden] { display: none !important; }
+@media (max-width: 1060px) {
+  .topbar nav { display: none; }
+  .hero .wrap { grid-template-columns: 1.5fr 1fr; column-gap: 30px; }
+  .flow { grid-template-columns: 1fr; }
+  .lane { border-right: 0; border-bottom: 1px solid var(--line); }
+  .lane:last-child { border-bottom: 0; }
+  .architecture { grid-template-columns: 1fr; }
+  .arch-box { min-height: 0; }
+  .arch-arrow { justify-self: center; transform: rotate(90deg); }
+}
+@media (max-width: 700px) {
+  .wrap { padding: 0 18px; }
+  .topbar .wrap { min-height: 61px; }
+  .brand { font-size: 14px; }
+  .hero { padding: 55px 0 43px; }
+  .hero .wrap { display: block; }
+  .hero .eyebrow { margin-bottom: 18px; }
+  .hero h1 { font-size: clamp(48px, 12vw, 68px); }
+  .hero p { margin-top: 31px; font-size: 16px; }
+  .hero-actions { margin-top: 25px; }
+  .facts, .uses { grid-template-columns: 1fr; padding-bottom: 65px; }
+  .fact { min-height: 0; padding: 17px 0; border-bottom: 0; }
+  .fact + .fact { padding-left: 0; border-left: 0; }
+  .fact:last-child { border-bottom: 1px solid var(--ink); }
+  .section-head { align-items: start; flex-direction: column; }
+  .replay-label { white-space: normal; }
+  .tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .tab { min-height: 107px; padding: 13px 10px; font-size: 13px; }
+  .tab::before { font-size: 23px; margin-bottom: 10px; }
+  .tab small { font-size: 10px; }
+  .scenario-top { padding: 20px; flex-direction: column; }
+  .lane { padding: 21px 20px; }
+  .caveat { padding: 16px 20px; }
+  .use { min-height: 0; padding: 21px 0; border-bottom: 1px solid var(--line); }
+  .use + .use { padding-left: 0; border-left: 0; }
+  .use:last-child { border-bottom: 0; }
+  .section, .aircraft-demo { padding: 61px 0 73px; }
+  .architecture { gap: 8px; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 </style>
 </head>
 <body>
-<nav><div class="wrap">
-  <a class="brand" href="#top" aria-label="LifeGuard home"><svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect x="10" y="2" width="8" height="24" rx="2" fill="#c0187a"/><rect x="2" y="10" width="24" height="8" rx="2" fill="#c0187a"/><path d="M6 21 L22 7" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg>LifeGuard</a>
-  <div class="links"><a href="data-layer.html">Data layer variant</a><a href="#demo">Demo</a><a href="#problem">Problem</a><a href="#how">How it works</a><a href="#users">Who it is for</a><a href="#limits">Limits</a></div>
-</div></nav>
-
-<header class="band hero" id="top"><div class="wrap">
-  <div class="top">
-    <div>
-      <h1>The nearest runway is not always the fastest way to a cath lab</h1>
-      <p class="lead">When a passenger collapses mid-flight, dispatch gives the captain two or three diversion airports. LifeGuard adds what happens after touchdown: which hospital can treat this condition right now, how long the ground or helicopter transfer takes, and whether the airport is congested. One ranked answer on the cockpit iPad.</p>
-    </div>
-    <div class="ctas"><button class="btn primary" id="replay" type="button">Replay the scenario</button><a class="btn" href="data-layer.html">See the data layer</a></div>
-  </div>
-
-  <div class="ipad" id="demo" aria-label="LifeGuard on the electronic flight bag, mock demo">
-    <div class="screen">
-      <div class="sbar"><b>LifeGuard</b><span>LGD214 · A321neo · FL350 → descending</span><span id="clock">21:42Z</span><span id="flightStatus" role="status">Ready to replay</span><span class="alert" id="alertBadge">Medical: seat 23C</span></div>
-      <div class="efb">
-        <div class="fig" id="mapBox"><div class="basemap" id="basemap" aria-hidden="true"></div><svg id="map" role="img" aria-label="Map of the Portuguese coast with the flight, diversion airports, hospitals and air-ambulance ranges"></svg><div class="map-attribution">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a></div></div>
-        <div class="side">
-          <div class="card"><div class="k">Cabin crew · 21:41Z</div><div class="v" id="patient">Male, 58. Crushing chest pain, sweating. Ground medical advice: suspected heart attack (STEMI).</div></div>
-          <div class="card"><div class="k">Dispatch · nearest suitable airports</div><div class="v" id="dispatch">LPPT Lisbon · LPFR Faro</div></div>
-          <div class="ctl"><label for="cond">Patient condition</label><select id="cond"><option value="stemi">Heart attack (STEMI)</option><option value="stroke">Stroke</option><option value="trauma">Major trauma</option></select></div>
-          <div class="chips" role="group" aria-label="Data sources and links">
-            <button class="chip" type="button" data-src="status" aria-pressed="true"><i></i>Airport status</button>
-            <button class="chip" type="button" data-src="caps" aria-pressed="true"><i></i>Hospital capabilities</button>
-            <button class="chip" type="button" data-src="hems" aria-pressed="true"><i></i>Air-ambulance range</button>
-            <button class="chip" type="button" data-src="haz" aria-pressed="false"><i></i>Hazards</button>
-            <button class="chip" type="button" data-src="iris" aria-pressed="false"><i></i>IRIS² link</button>
-          </div>
-          <div id="opts" style="display:grid;gap:10px"></div>
-          <div class="legend"><span><i style="background:#5aa2e6"></i>Flight</span><span><i style="background:#f2b84b"></i>Holding</span><span><i style="background:#9ee2c4"></i>Transfer</span><span><i style="background:#fff;width:2px"></i>Treatment target</span><span id="hazLeg" hidden><i style="background:#ff7a45"></i>Hazard delay</span><span id="irisLeg" hidden><i style="background:#b69cff"></i>IRIS² link</span></div>
-          <p id="hazSrc" hidden style="font-size:13px;color:#9fb3c2;margin:0">Hazards: EFFIS / Copernicus EMS and GDACS. Scenario hazard shown: illustrative, not a real observation.</p>
-          <p id="irisSrc" hidden style="font-size:13px;color:#9fb3c2;margin:0">IRIS²: the EU's planned secure satellite constellation, services expected around 2030. This link is simulated; today the same message would go over existing aircraft satcom or ACARS.</p>
-          <p class="why" id="why"></p>
-          <div class="card" id="irisCard" hidden><div class="v" style="font-weight:600">Delivery · IRIS² secure link (simulated)</div><ul class="dlv" id="irisList"></ul><p class="dlvnote">Does not depend on ground networks.</p></div>
-        </div>
-      </div>
-    </div>
-  </div>
-  <p class="note">Mock scenario: flight, patient, hospital names, capabilities and timings are illustrative. Airport positions are real. Switch a data source off to see the decision without it. Switch Hazards on to see a scenario wildfire on the Faro approach; the layer serves real EFFIS and GDACS zones. Switch IRIS² link on to see who receives the answer over a simulated EU secure satellite link.</p>
-</div></header>
-
-<section class="band" id="problem"><div class="wrap">
-  <h2>Medical diversions are decided with half the picture</h2>
-  <p class="lead" style="color:var(--mute);max-width:70ch;margin-top:12px">Today the choice is driven by distance, runway and airline handling. Whether the city behind the runway has a 24/7 cath lab, a stroke unit or a trauma centre, and how long it takes to get there, is phoned in ad hoc or not known at all.</p>
-  <div class="stats">
-    <div class="stat"><b>1 in 604</b><p>flights has an in-flight medical emergency (Peterson et al., NEJM 2013).</p></div>
-    <div class="stat"><b>7.3%</b><p>of those emergencies end in a diversion (same study, 11,920 cases).</p></div>
-    <div class="stat"><b>120 min</b><p>European target from heart-attack diagnosis to opening the artery (ESC STEMI guideline).</p></div>
-  </div>
-</div></section>
-
-<section class="band blueband" id="how"><div class="wrap">
-  <div class="split">
-    <div>
-      <h2>Five data sources, one ranked answer</h2>
-      <p style="color:var(--mute);margin-top:12px">For each diversion airport LifeGuard estimates time to definitive care: flight and approach, expected holding, disembarking, then the ground or helicopter transfer to the nearest hospital that can treat this condition now. Hospitals without the capability are skipped, not just ranked lower.</p>
-    </div>
-    <div class="flow">
-      <div class="col">
-        <div class="src"><b>Aircraft position</b><span>Live ADS-B (adsb.fi, adsb.lol)</span></div>
-        <div class="src"><b>Airport status</b><span>Holding and go-around surges detected from ADS-B, checked against Copernicus Sentinel imagery</span></div>
-        <div class="src"><b>Hospitals</b><span>OpenStreetMap facilities with speciality, emergency department, helipad</span></div>
-        <div class="src"><b>Air ambulances</b><span>Bases and operating radius</span></div>
-        <div class="src"><b>Hazard zones</b><span>Wildfire and flood areas from Copernicus EMS EFFIS and GDACS</span></div>
-      </div>
-      <div class="arrow" aria-hidden="true">→</div>
-      <div class="engine"><b>LifeGuard engine</b>Time to treatment per airport, filtered by capability, with every input shown as evidence</div>
-      <div class="arrow" aria-hidden="true">→</div>
-      <div class="col">
-        <div class="src"><b>Captain's iPad</b><span>Ranked airports, hospital, transfer mode</span></div>
-        <div class="src"><b>Airline operations</b><span>Same view, to pre-alert handling and ambulance</span></div>
-        <div class="src"><b>Agents and tools</b><span>REST, MCP and webhook API</span></div>
-        <div class="src"><b>Secure delivery</b><span>EU IRIS² satellite link (planned; simulated in this demo)</span></div>
-      </div>
-    </div>
-  </div>
-</div></section>
-
-<section class="band" id="users"><div class="wrap">
-  <h2>Who it is for</h2>
-  <div class="three">
-    <div><h3>Captains</h3><p>A second opinion in the flight bag during the busiest minutes of the flight: where to land, why, and how long until treatment.</p></div>
-    <div><h3>Operations control</h3><p>Dispatchers see the same ranking and can pre-alert the hospital and order the ambulance or helicopter to the right airport.</p></div>
-    <div><h3>Ground medical advisors</h3><p>The doctor on the phone sees which receiving hospitals can actually take the patient they are assessing.</p></div>
-  </div>
-  <p style="margin-top:28px;color:var(--mute);max-width:75ch">LifeGuard runs on our security event layer built at this hackathon: live ADS-B ingest, airport disruption detection with Copernicus evidence, a facilities dataset of hospitals, police and fire stations, and live aircraft and vessel positions, served over REST, MCP and webhooks.</p>
-</div></section>
-
-<section class="band blueband" id="limits"><div class="wrap">
-  <h2>What it is not</h2>
-  <ul class="lim">
-    <li>Decision support, not medical advice or a clearance: the captain and ground medical advice decide.</li>
-    <li>Hospital capabilities from open data must be confirmed by the hospitals before real use; this demo's capabilities are illustrative.</li>
-    <li>Air-ambulance availability depends on weather, daylight and crew; the range ring is an upper bound.</li>
-    <li>Holding estimates come from live traffic patterns and can lag sudden changes by about a minute.</li>
-    <li>Hazard zones show burnt areas and satellite-detected fires with a delay of hours; the penalties in this demo are illustrative assumptions.</li>
-    <li>IRIS² is not in service yet (expected around 2030); the delivery link in the demo is simulated.</li>
-  </ul>
-  <div style="margin-top:28px"><a class="btn primary" href="#demo">Back to the demo</a></div>
-</div></section>
-
-<footer class="band"><div class="wrap"><span>LifeGuard · CASSINI Hackathon Prague, 27–29 Nov 2026</span><span>Space data for safer skies</span></div></footer>
-
+<header class="topbar"><div class="wrap"><a class="brand" href="#top"><span class="brand-mark">S</span>SECLAYER</a><nav><a href="#demo">Data layer</a><a href="#aircraft-demo">Aircraft demo</a><a href="#uses">Use cases</a><a href="#architecture">Architecture</a><a href="#limits">Limits</a></nav></div></header>
+<main id="top">
+<section class="hero"><div class="wrap"><div class="eyebrow">CASSINI Hackathon · Platform demo</div><h1>SECLAYER.</h1><p><strong>One event layer. Many decisions.</strong>Aircraft tracks, vessel positions, watchlists, facilities and satellite context arrive as separate data. SECLAYER turns them into timestamped, explainable records that analysts, applications and agents can all use.</p><div class="hero-actions"><a class="button primary" href="#demo">Explore data layer scenarios</a><a class="button" href="#architecture">See the data flow</a></div></div></section>
+<div class="wrap facts"><div class="fact"><strong>Air + maritime</strong><span>One event schema and evidence model across two working domains.</span></div><div class="fact"><strong>REST · MCP · A2A</strong><span>Read and ask through the same layer; signed webhooks deliver events.</span></div><div class="fact"><strong>Separate consumers</strong><span>The alerts app uses the public API. LifeGuard shows another possible consumer.</span></div></div>
+<section class="demo-section" id="demo"><div class="wrap"><div class="section-head"><div><div class="eyebrow">Interactive walkthrough</div><h2>Choose the decision. Follow the evidence.</h2></div><span class="replay-label">STAGE REPLAY · NOT A LIVE FEED</span></div>
+<div class="demo"><div class="tabs" role="tablist" aria-label="Demo scenarios"><button class="tab" id="tab-airport" role="tab" aria-controls="scenario" aria-selected="true" data-scenario="airport">Airport disruption<small>Historical backtest</small></button><button class="tab" id="tab-maritime" role="tab" aria-controls="scenario" aria-selected="false" data-scenario="maritime">Maritime watch<small>Observed live run</small></button><button class="tab" id="tab-medical" role="tab" aria-controls="scenario" aria-selected="false" data-scenario="medical">Medical diversion<small>Illustrative consumer</small></button></div>
+<div id="scenario" role="tabpanel" aria-labelledby="tab-airport"><div class="scenario-top"><div><h3 id="scenarioTitle"></h3><p id="scenarioIntro"></p></div><span id="scenarioStamp" class="stamp"></span></div>
+<div class="flow"><div class="lane"><div class="lane-label"><b>1</b> Source data</div><div id="sources"></div><div class="connector" aria-hidden="true">↓</div><div class="source"><strong>Provenance retained</strong><span id="provenance"></span></div></div>
+<div class="lane"><div class="lane-label"><b>2</b> <span id="layerLabel">SECLAYER record</span></div><span id="eventType" class="event-type"></span><h3 id="eventTitle" class="event-title"></h3><p id="eventSummary" class="event-summary"></p><div class="metric-row"><div class="metric"><span>Score</span><strong id="score"></strong></div><div class="metric"><span>Confidence</span><strong id="confidence"></strong></div></div><div class="evidence"><strong>Evidence and context</strong><ul id="evidence"></ul></div></div>
+<div class="lane"><div class="lane-label"><b>3</b> Consumer decision</div><div class="consumer"><span id="consumerChannel" class="channel"></span><h4 id="consumerTitle"></h4><p id="consumerBody"></p></div><div class="api"><span>Public interface</span><code id="apiExample"></code></div><a class="button" id="tryAircraft" href="#aircraft-demo">Try the aircraft demo</a></div></div><div class="caveat"><strong>What this shows:</strong> <span id="caveat"></span></div></div></div></div></section>
+<section class="aircraft-demo" id="aircraft-demo"><div class="wrap"><div class="section-head"><div><div class="eyebrow">One possible application</div><h2>LifeGuard aircraft diversion demo</h2></div><span class="replay-label">ILLUSTRATIVE SCENARIO</span></div><p class="aircraft-intro">Play the flight below, then change the patient condition or remove an input to see how the airport choice changes. This is one example of a decision interface built on the SECLAYER concept.</p><div class="aircraft-controls"><button class="button primary" id="playAircraft" type="button">Play aircraft demo</button><span>Illustrative flight replay · 6 seconds</span></div><div class="aircraft-frame"><iframe id="aircraftFrame" src="aircraft.html?embed=1" title="Interactive LifeGuard aircraft diversion demo"></iframe></div><p class="aircraft-note">Illustrative flight, patient, hospitals, capabilities, holding, transfer times and wildfire scenario. This embedded demo does not call the layer API or show live medical availability.</p></div></section>
+<section class="section" id="uses"><div class="wrap"><div class="eyebrow">Built once, used many ways</div><h2>The layer is the product surface</h2><p>Each consumer asks a different question of the same source-backed infrastructure. The medical helper is a proposed application, while the security alert paths have been exercised end to end.</p><div class="uses"><article class="use"><h3>Airport operations</h3><p>Compare observed movements with a weekday baseline and inspect the track and coverage evidence behind an unusual hour.</p><span class="state">Historical backtest implemented</span></article><article class="use"><h3>Maritime watch</h3><p>Alert when a listed vessel appears inside a monitored approach zone, then examine the AIS track and watchlist match.</p><span class="state">Real AIS → signed alert observed</span></article><article class="use"><h3>LifeGuard landing helper</h3><p>Combine airport status, aircraft position and nearby hospital context to explain a diversion choice. The ranked medical scenario is a mock.</p><span class="state concept">Illustrative application</span></article></div></div></section>
+<section class="section" id="architecture"><div class="wrap"><div class="eyebrow">How the platform works</div><h2>Ingest once. Check. Serve everywhere.</h2><div class="architecture"><div class="arch-box"><b>Inputs</b><span>ADS-B · AIS · OpenSanctions · OpenStreetMap facilities · Copernicus and GDACS hazards</span></div><div class="arch-arrow" aria-hidden="true">→</div><div class="arch-box core"><b>SECLAYER</b><span>Coverage checks, detectors, provenance, Parquet event store, hashed evidence, shared query logic</span></div><div class="arch-arrow" aria-hidden="true">→</div><div class="arch-box"><b>Consumers</b><span>Alerts app · analyst console · AI agents · proposed LifeGuard helper</span></div></div></div></section>
+<section class="section" id="limits"><div class="wrap"><div class="eyebrow">Honest boundaries</div><h2>What the demo does not claim</h2><ul class="limits"><li>The airport backtest found 2 hits among 3 evaluable closures; 6 more lacked enough archive coverage. This small sample does not establish general accuracy.</li><li>An air traffic anomaly does not identify its cause. A vessel watchlist match does not imply wrongdoing at the observed location.</li><li>LifeGuard's flight, hospitals, capabilities, holding and transfer times are illustrative. There is no live medical ranking or hospital availability feed; the current facilities data does not cover Portugal.</li><li>Public ADS-B, AIS and watchlist data have coverage and licence limits. Satellite imagery is contextual evidence, often from a different time.</li></ul></div></section>
+</main><footer><div class="wrap"><span>SECLAYER · CASSINI Hackathon Prague, 27–29 Nov 2026</span><span>Platform walkthrough · scenarios labelled by evidence level</span></div></footer>
 <script>
-{
-const AP=[{id:'LPPT',name:'Lisbon',lat:38.7813,lon:-9.1359,rwy:30,hold:30,holdNote:'Live traffic shows 4.2× the normal holding at LPPT'},{id:'LPFR',name:'Faro',lat:37.0144,lon:-7.9659,rwy:100,hold:0,holdNote:'No unusual holding at LPFR'}];
-const HOSP=[{n:'Lisbon University Hospital',lat:38.749,lon:-9.160,caps:['stemi','stroke','trauma'],at:[39.10,-9.10],heli:80},{n:'Lisbon West Heart Centre',lat:38.712,lon:-9.255,caps:['stemi'],at:[38.60,-8.60]},{n:'Setúbal General Hospital',lat:38.530,lon:-8.880,caps:[],note:'cath lab open 08–20 only',at:[38.14,-8.56]},{n:'Tavira District Hospital',lat:37.20,lon:-7.66,caps:['stemi'],at:[37.25,-7.66]},{n:'Algarve Heart Centre',lat:37.14,lon:-8.60,caps:['stemi'],at:[37.55,-8.45],heli:80}];
-const HEMS=HOSP.filter(h=>h.heli).map(h=>({n:h.n,lat:h.lat,lon:h.lon,d:h.at||[h.lat,h.lon],r:h.heli}));
-const TRACK=[[39.3,-14.6],[38.55,-12.9],[37.95,-11.2],[37.7,-10.35],[37.5,-9.7]],PLAN=[[37.5,-9.7],[37.3,-8.6],[37.05,-7.4]];
-const COAST=[[42.1,-8.9],[41.87,-8.87],[41.4,-8.78],[41.18,-8.68],[40.95,-8.65],[40.64,-8.75],[40.15,-8.87],[39.75,-9.03],[39.6,-9.07],[39.36,-9.4],[39.1,-9.38],[38.78,-9.5],[38.69,-9.42],[38.68,-9.24],[38.72,-9.12],[38.9,-8.98],[38.74,-8.96],[38.66,-9.08],[38.62,-9.2],[38.41,-9.21],[38.48,-8.95],[38.44,-8.8],[38.3,-8.78],[37.95,-8.87],[37.7,-8.8],[37.4,-8.82],[37.02,-8.99],[37.08,-8.67],[37.1,-8.25],[37.0,-7.95],[37.12,-7.62],[37.17,-7.4],[36.9,-6.9],[36.6,-6.3],[42.1,-6.3]];
-const NAMES={stemi:'heart attack',stroke:'stroke',trauma:'major trauma'},TARGET={stemi:120,stroke:120,trauma:60};
-const st={cond:'stemi',status:true,caps:true,hems:true,haz:false,iris:false,t:1};
-// Hazard zones. This record is a labelled scenario (real:false); a real EFFIS/GDACS snapshot would use the same shape with real:true.
-const HAZ=[{id:'scenario-wf-monchique',kind:'wildfire',status:'active',severity:'high',name:'Scenario wildfire, Serra de Monchique',area_ha:22300,
-  poly:[[37.40,-8.62],[37.38,-8.50],[37.30,-8.46],[37.25,-8.55],[37.28,-8.66],[37.35,-8.68]], // [lat,lon]
-  source:'EFFIS / Copernicus EMS',real:false}];
-const HAZ_RULES={buffer:12,site:5,approach:10,airport:20,hospital:15,ground:10}; // km, km, then minutes
-const km=(a,b)=>{const dy=(a[0]-b[0])*111.2,dx=(a[1]-b[1])*111.2*Math.cos((a[0]+b[0])/2*Math.PI/180);return Math.hypot(dx,dy)};
-const lerp=(p,q,f)=>[p[0]+(q[0]-p[0])*f,p[1]+(q[1]-p[1])*f];
-const along=(pts,f)=>{const L=[];let T=0;for(let i=1;i<pts.length;i++){L.push(km(pts[i-1],pts[i]));T+=L[i-1]}let d=f*T;for(let i=1;i<pts.length;i++){if(d<=L[i-1])return lerp(pts[i-1],pts[i],d/L[i-1]);d-=L[i-1]}return pts[pts.length-1]};
-const plane=()=>along(TRACK,st.t);
-// km from [lat,lon] p to zone z: 0 inside, else the distance to the nearest edge (local flat-earth km, as km())
-function hazDist(p,z){
-  const q=z.poly.map(v=>[(v[1]-p[1])*111.2*Math.cos((p[0]+v[0])/2*Math.PI/180),(v[0]-p[0])*111.2]);
-  let inside=false,m=Infinity;
-  for(let i=0,j=q.length-1;i<q.length;j=i++){
-    const [x1,y1]=q[j],[x2,y2]=q[i];
-    if((y1>0)!==(y2>0)&&x1+(0-y1)*(x2-x1)/(y2-y1)>0)inside=!inside;
-    const dx=x2-x1,dy=y2-y1,L=dx*dx+dy*dy,u=L?Math.max(0,Math.min(1,-(x1*dx+y1*dy)/L)):0;
-    m=Math.min(m,Math.hypot(x1+u*dx,y1+u*dy));
-  }
-  return inside?0:m;
-}
-// min hazDist along a polyline, 10 samples per segment
-function legDist(pts,z){let m=Infinity;for(let i=1;i<pts.length;i++)for(let k=0;k<=10;k++)m=Math.min(m,hazDist(lerp(pts[i-1],pts[i],k/10),z));return m}
-// nearest zone for a distance function: {d,z}
-const hazNear=f=>HAZ.reduce((m,z)=>{const d=f(z);return !m||d<m.d?{d,z}:m},null);
-const move=(p,brg,d)=>{const r=brg*Math.PI/180;return [p[0]+d*Math.cos(r)/111.2,p[1]+d*Math.sin(r)/(111.2*Math.cos(p[0]*Math.PI/180))]};
-const bearing=(p,q)=>{const dy=(q[0]-p[0])*111.2,dx=(q[1]-p[1])*111.2*Math.cos(p[0]*Math.PI/180);return (Math.atan2(dx,dy)*180/Math.PI+360)%360};
-function routeTo(a){
-  const P=plane(),hd=bearing(P,PLAN[1]),thr=[a.lat,a.lon],faf=move(thr,a.rwy+180,15);
-  const c1=move(P,hd,Math.min(45,km(P,faf)*.35)),c2=move(faf,a.rwy+180,Math.min(35,km(P,faf)*.3)),pts=[];
-  for(let i=0;i<=40;i++){const t=i/40,u=1-t;pts.push([0,1].map(k=>u*u*u*P[k]+3*u*u*t*c1[k]+3*u*t*t*c2[k]+t*t*t*faf[k]))}
-  pts.push(thr);return pts;
-}
-const plen=pts=>pts.slice(1).reduce((s,q,i)=>s+km(pts[i],q),0);
-function evaluate(){
-  const P=plane(),HR=HAZ_RULES,H=st.haz;
-  return AP.map(a=>{
-    const route=routeTo(a),dist=plen(route);
-    const flight=Math.round(dist/10.8+8);
-    const hold=st.status?a.hold:0;
-    let appr=0,air=0;const notes=[],hz={};
-    if(H){
-      const n=hazNear(z=>legDist(route,z));
-      if(n.d<=HR.buffer){appr=HR.approach;hz.appr=n;notes.push(`Approach passes ${Math.round(n.d)} km from ${n.z.name} (+${HR.approach} min smoke deviation)`)}
-      const m=hazNear(z=>hazDist([a.lat,a.lon],z));
-      if(m.d<=HR.site){air=HR.airport;hz.air=m;notes.push(`${a.id} is ${Math.round(m.d)} km from the fire (+${HR.airport} min)`)}
-    }
-    let pool=HOSP.filter(h=>!st.caps||h.caps.includes(st.cond));
-    if(!pool.length)pool=[];
-    let best=null,car=null;
-    for(const h of pool){
-      const g=km([a.lat,a.lon],[h.lat,h.lon]);
-      const ground=Math.round(6+g*1.3/(0.75+Math.min(g,100)/100*0.65));
-      let hp=0,gp=0,hn=null,gn=null;
-      if(H){
-        hn=hazNear(z=>hazDist([h.lat,h.lon],z));if(hn.d<=HR.site)hp=HR.hospital;
-        gn=hazNear(z=>legDist([[a.lat,a.lon],[h.lat,h.lon]],z));if(gn.d<=HR.buffer)gp=HR.ground;
-      }
-      const cand={h,tr:ground,pen:hp+gp,hp,gp,hn,gn,blocked:false,mode:'ambulance',g};
-      if(!car||cand.tr+cand.pen<car.tr+car.pen)car=cand;
-      if(!best||cand.tr+cand.pen<best.tr+best.pen)best=cand;
-      if(st.hems&&g>10)for(const b of HEMS){const d1=km([b.lat,b.lon],[a.lat,a.lon]);if(b.n===h.n&&d1<=b.r){
-        if(H&&hazNear(z=>legDist([[h.lat,h.lon],[a.lat,a.lon]],z)).d<=HR.buffer){cand.blocked=true;continue}
-        const heli=Math.round(6+2*d1/4.2+3);if(heli+hp<best.tr+best.pen)best={h,tr:heli,pen:hp,hp,gp:0,hn,gn,blocked:false,mode:'helicopter',g}}}
-    }
-    if(best){
-      if(best.hp)notes.push(`${best.h.n} is ${Math.round(best.hn.d)} km from the fire (+${HR.hospital} min)`);
-      if(best.mode==='ambulance'&&best.gp)notes.push(`Road transfer passes ${Math.round(best.gn.d)} km from the fire (+${HR.ground} min)`);
-      if(best.blocked)notes.push('Helicopter leg crosses the fire zone: not used');
-    }
-    const haz=best?appr+air+best.pen:0;
-    const total=best?flight+hold+5+best.tr+haz:null;
-    return {a,route,dist,flight,hold,best,car,total,haz,hz,notes};
-  });
-}
-const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function renderOpts(){
-  const R=evaluate(),ok=R.filter(r=>r.total!=null),tie=ok.length>1&&ok.every(r=>r.total===ok[0].total),win=ok.length&&!tie?ok.reduce((m,r)=>r.total<m.total?r:m):null,tgt=TARGET[st.cond],max=Math.max(tgt+20,...ok.map(r=>r.total));
-  document.getElementById('opts').innerHTML=R.map(r=>{
-    const isBest=win&&r===win;
-    if(!r.best)return `<div class="opt"><div class="row"><span class="ap">${r.a.id} ${esc(r.a.name)}</span><span class="tot">–</span></div><div class="why">No hospital in reach can treat ${NAMES[st.cond]}.</div></div>`;
-    const w=v=>(v/max*100).toFixed(1)+'%';
-    return `<div class="opt${isBest?' best':''}"><div class="row"><span class="ap">${r.a.id} ${esc(r.a.name)}</span>${isBest?'<span class="tag">Recommended</span>':''}<span class="tot">${r.total}<small> min to care</small></span></div>
-      <div class="bar" aria-hidden="true"><span style="width:${w(r.flight+5)};background:#5aa2e6"></span><span style="width:${w(r.hold)};background:#f2b84b"></span><span style="width:${w(r.best.tr)};background:#9ee2c4"></span>${r.haz>0?`<span style="width:${w(r.haz)};background:#ff7a45"></span>`:''}<i class="target" style="left:${w(tgt)}"></i></div>
-      <div class="k" style="font-size:13px;color:#9fb3c2">${Math.round(r.dist)} km · flight ${r.flight} min${r.hold?` · holding ${r.hold} min`:''} · ${r.best.mode} ${r.best.tr} min to ${esc(r.best.h.n)}${st.caps?'':' (capability not checked)'}</div>${r.best.mode==='helicopter'&&r.car&&r.car.h!==r.best.h?`<div class="k" style="font-size:13px;color:#9ee2c4">Car to the closer ${esc(r.car.h.n)} (${Math.round(r.car.g)} km): ${r.car.tr} min. Helicopter to ${esc(r.best.h.n)} (${Math.round(r.best.g)} km) is ${(r.car.tr+r.car.pen)-(r.best.tr+r.best.pen)} min faster.</div>`:''}${r.notes.map(n=>`<div class="k" style="font-size:13px;color:#ff9b73">${esc(n)}</div>`).join('')}</div>`;
-  }).join('');
-  const lis=R[0],far=R[1];
-  let why='';
-  if(tie)why=`No clear winner: ${ok.map(r=>r.a.id).join(' and ')} both reach ${NAMES[st.cond]} care in about ${ok[0].total} min.`+(st.status?'':' Turn airport status on to break the tie.');
-  if(win){
-    const other=R.find(r=>r!==win&&r.total!=null);
-    why=`Divert to ${win.a.id}: ${NAMES[st.cond]} care in about ${win.total} min`+(other?(other.total>win.total?`, ${other.total-win.total} min sooner than ${other.a.id}.`:`, the same as ${other.a.id}.`):'.');
-    const hazDecides=!!(other&&other.haz>0&&win.haz===0&&other.total-other.haz<=win.total);
-    if(hazDecides){const z=(other.hz.appr||other.hz.air||{}).z,sc=z&&!z.real?' (scenario hazard)':'';why+=other.hz.appr?` ${other.a.id}'s approach passes ${Math.round(other.hz.appr.d)} km from an active wildfire${sc}: +${other.haz} min.`:` ${other.a.id} is affected by an active wildfire${sc}: +${other.haz} min.`}
-    if(!hazDecides&&other&&st.status&&win.hold<other.hold){const near=Math.abs(win.dist-other.dist)<20;why+=near?` Both airports are about ${Math.round((win.dist+other.dist)/2)} km away; the live holding at ${other.a.id} decides it.`:(win.dist>other.dist?` ${other.a.id} is closer, but the live holding there costs more than the extra flying.`:'')}
-    if(win.best.mode==='helicopter'&&win.car&&win.car.h!==win.best.h)why+=` The hospital helicopter to ${win.best.h.n} beats the car to the closer ${win.car.h.n} by ${(win.car.tr+win.car.pen)-(win.best.tr+win.best.pen)} min.`;
-    if(!st.status)why+=' Airport status is off: holding is not counted.';
-    if(!st.caps)why+=' Capabilities are off: the nearest hospital may not treat this condition.';
-    if(win.total>tgt)why+=` Above the ${tgt} min target: pre-alert the receiving team now.`;
-  }
-  document.getElementById('why').textContent=why;
-  return {R,win};
-}
-function renderIris(win){
-  const on=st.iris;
-  document.getElementById('irisCard').hidden=!on;document.getElementById('irisSrc').hidden=!on;document.getElementById('irisLeg').hidden=!on;
-  if(!on)return;
-  const rows=[['Cockpit EFB','Ranked airports + evidence'],['Airline operations','Same view: ranked airports + evidence']];
-  if(win){const b=win.best,id=win.a.id;
-    rows.push([`Receiving hospital ${b.h.n}`,`Pre-alert for ${NAMES[st.cond]}, ETA about ${win.total} min`]);
-    rows.push(b.mode==='helicopter'?[`Air ambulance at ${id}`,`Meet on arrival; helicopter transfer to ${b.h.n}`]:[`Ambulance at ${id}`,`Meet on arrival; ground transfer to ${b.h.n}`]);
-  }
-  document.getElementById('irisList').innerHTML=rows.map(([t,d])=>`<li><b>${esc(t)}</b>${esc(d)} · <span>delivered · end-to-end encrypted</span></li>`).join('')+(win?'':'<li class="none">No receiving hospital selected yet</li>');
-}
-const svg=document.getElementById('map');
-let replayRoute=null,replayProgress=1,replayAirport=null;
-const mapBounds=[[35.9,-13.4],[40.6,-6.4]],mapHost=document.getElementById('basemap'),mapBox=document.getElementById('mapBox');
-let geoMap=null,tilesLoaded=0,tilesFailed=0;
-if(window.L){
-  try{
-    geoMap=L.map(mapHost,{zoomControl:false,attributionControl:false,scrollWheelZoom:false,doubleClickZoom:false,dragging:false,keyboard:false,touchZoom:false,boxZoom:false,tap:false}).fitBounds(mapBounds,{padding:[0,0],animate:false});
-    const tiles=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18});
-    tiles.on('tileload',()=>{tilesLoaded++;if(mapBox.classList.contains('chart-fallback')){mapBox.classList.remove('chart-fallback');draw()}});
-    tiles.on('tileerror',()=>{tilesFailed++;if(!tilesLoaded&&tilesFailed>=6){mapBox.classList.add('chart-fallback');draw()}});
-    tiles.addTo(geoMap);
-    setTimeout(()=>{if(!tilesLoaded){mapBox.classList.add('chart-fallback');draw()}},8000);
-  }catch(_){geoMap=null;mapBox.classList.add('chart-fallback')}
-}else mapBox.classList.add('chart-fallback');
-function draw(){
-  const {R,win}=renderOpts();
-  renderIris(win);
-  const W=svg.clientWidth,H=svg.clientHeight;if(!W||!H)return;
-  const geoActive=!!geoMap&&!mapBox.classList.contains('chart-fallback');
-  const lon0=-13.4,lon1=-6.4,lat0=35.9,lat1=40.6,c=Math.cos(38.4*Math.PI/180);
-  const s=Math.min(W/((lon1-lon0)*c),H/(lat1-lat0)),ox=(W-(lon1-lon0)*c*s)/2,oy=(H-(lat1-lat0)*s)/2;
-  const X=lon=>geoActive?geoMap.latLngToContainerPoint([38.4,lon]).x:ox+(lon-lon0)*c*s;
-  const Y=lat=>geoActive?geoMap.latLngToContainerPoint([lat,-9.9]).y:oy+(lat1-lat)*s;
-  const pt=p=>`${X(p[1]).toFixed(1)},${Y(p[0]).toFixed(1)}`;
-  const pxPerKm=geoActive?Math.abs(geoMap.latLngToContainerPoint([38.4,-9.89]).x-geoMap.latLngToContainerPoint([38.4,-9.9]).x)/(km([38.4,-9.9],[38.4,-9.89])):s/111.2;
-  const rpx=k=>k*pxPerKm;
-  const P=replayRoute?along(replayRoute,replayProgress):plane(),narrow=W<520;
-  let o=geoActive?``:`<rect width="${W}" height="${H}" fill="#0f2a3f"/>`;
-  if(!geoActive){for(let g=Math.ceil(lat0);g<=Math.floor(lat1);g++)o+=`<line x1="0" x2="${W}" y1="${Y(g)}" y2="${Y(g)}" stroke="#1b3a52" stroke-width="1"/><text x="6" y="${Y(g)-4}" fill="#5f7e94" font-size="12">${g}°N</text>`;
-    o+=`<polygon points="${COAST.map(pt).join(' ')}" fill="#1c2b33" stroke="#3d5566" stroke-width="1.2"/>`;}
-  if(st.haz)for(const z of HAZ){
-    const zp=z.poly.map(pt).join(' ');
-    o+=`<polygon points="${zp}" fill="none" stroke="#ff7a45" stroke-opacity=".14" stroke-width="${(2*rpx(HAZ_RULES.buffer)).toFixed(1)}" stroke-linejoin="round"/>`;
-    o+=`<polygon points="${zp}" fill="#d9480f" fill-opacity=".38" stroke="#ff7a45" stroke-width="1.6" stroke-dasharray="5 4"/>`;
-    if(!narrow){const low=z.poly.reduce((m,v)=>v[0]<m[0]?v:m,z.poly[0]);o+=`<text x="${X(low[1])}" y="${Y(low[0])+18}" fill="#ffb08a" font-size="12" font-weight="600" text-anchor="middle" paint-order="stroke" stroke="#0f2a3f" stroke-width="4">Scenario wildfire · Monchique</text>`}
-  }
-  if(st.hems)for(const b of HEMS)o+=`<circle cx="${X(b.d[1])}" cy="${Y(b.d[0])}" r="${rpx(b.r)}" fill="#5aa2e6" fill-opacity=".06" stroke="#5aa2e6" stroke-opacity=".7" stroke-dasharray="6 5"/>`;
-  if(st.iris){
-    const px=X(P[1]),py=Y(P[0]),sx=Math.max(56,Math.min(W-56,px)),sy=26;
-    const ln=(x2,y2)=>`<line x1="${sx.toFixed(1)}" y1="${sy}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#b69cff" stroke-width="1.6" stroke-dasharray="4 5" stroke-opacity=".9"/>`;
-    o+=ln(px,py);
-    if(win){const hp=win.best.h.at||[win.best.h.lat,win.best.h.lon];
-      o+=ln(X(hp[1]),Y(hp[0]))+ln(X(win.a.lon),Y(win.a.lat))}
-    o+=`<g transform="translate(${sx.toFixed(1)},${sy})"><rect x="-19" y="-3" width="12" height="6" rx="1" fill="#8f73e6" stroke="#0b1620" stroke-width="1.2"/><rect x="7" y="-3" width="12" height="6" rx="1" fill="#8f73e6" stroke="#0b1620" stroke-width="1.2"/><rect x="-5" y="-5" width="10" height="10" rx="2" fill="#b69cff" stroke="#0b1620" stroke-width="1.4"/></g>`;
-    if(!narrow){const right=sx<W-170;o+=`<text x="${(right?sx+24:sx-24).toFixed(1)}" y="${sy+4}" fill="#cbb8ff" font-size="12" font-weight="600" text-anchor="${right?'start':'end'}" paint-order="stroke" stroke="#0f2a3f" stroke-width="4">IRIS² · simulated</text>`}
-  }
-  const route=[...TRACK.slice(0,-1).filter((_,i,a)=>true),P];
-  o+=`<polyline points="${PLAN.map(pt).join(' ')}" fill="none" stroke="#c9d6df" stroke-opacity=".45" stroke-width="2" stroke-dasharray="3 6"/>`;
-  o+=`<polyline points="${TRACK.map(pt).join(' ')}" fill="none" stroke="#c9d6df" stroke-width="2.4"/>`;
-  if(st.hems){const full=[...TRACK,...PLAN.slice(1)];for(const b of HEMS){let prev=null;for(let i=0;i<=400;i++){const q=along(full,i/400),inR=km(q,b.d)<=b.r;if(prev===false&&inR){o+=`<g transform="translate(${X(q[1])},${Y(q[0])})"><path d="M-7,-7L7,7M7,-7L-7,7" stroke="#fff" stroke-width="2.6"/></g>`;break}prev=inR}}}
-  if(st.haz)for(const r of R){if(!r.hz.appr||r===win)continue;o+=`<polyline points="${r.route.map(pt).join(' ')}" stroke="#ff7a45" stroke-width="2.5" stroke-dasharray="7 5" fill="none" stroke-linejoin="round"/>`}
-  if(win){const a=win.a,h=win.best.h,hp=h.at||[h.lat,h.lon];o+=`<polyline points="${routeTo(a).map(pt).join(' ')}" stroke="#ff5cb4" stroke-width="3.2" fill="none" stroke-linejoin="round"/><path d="M${X(a.lon)},${Y(a.lat)} L${X(hp[1])},${Y(hp[0])}" stroke="#ff5cb4" stroke-width="2" stroke-dasharray="2 4" fill="none"/>`}
-  if(win&&win.hz.appr){const q=win.route.find(v=>HAZ.some(z=>hazDist(v,z)<=HAZ_RULES.buffer));if(q)o+=`<g transform="translate(${X(q[1])},${Y(q[0])})"><path d="M-7,-7L7,7M7,-7L-7,7" stroke="#fff" stroke-width="5.4" stroke-linecap="round"/><path d="M-7,-7L7,7M7,-7L-7,7" stroke="#ff7a45" stroke-width="2.6" stroke-linecap="round"/></g>`}
-  for(const h of HOSP){const good=h.caps.includes(st.cond),hx=X(h.lon),hy=Y(h.lat),k=narrow?.7:1,x=h.at?X(h.at[1]):hx,y=h.at?Y(h.at[0]):hy;o+=`<g transform="translate(${x},${y}) scale(${k})" opacity="${good||!st.caps?1:.45}"><rect x="-12" y="-12" width="24" height="24" rx="5" fill="${good?'#e4edf3':'#4b5f6e'}" stroke="${st.haz&&HAZ.some(z=>hazDist([h.lat,h.lon],z)<=HAZ_RULES.site)?'#ff7a45':'#0b1620'}" stroke-width="2"/><path d="M0,-7.5V7.5M-7.5,0H7.5" stroke="${good?'#c0187a':'#1c2b33'}" stroke-width="3.8"/>${h.heli&&st.hems?'<g transform="translate(13,-13)"><circle r="8.5" fill="#5aa2e6" stroke="#0b1620" stroke-width="2"/><text y="4" text-anchor="middle" fill="#0b1620" font-size="11" font-weight="700">H</text></g>':''}</g>`}
-  for(const r of R){const a=r.a,x=X(a.lon),y=Y(a.lat),best=win&&r===win;if(r.hz.air)o+=`<circle cx="${x}" cy="${y}" r="15" fill="none" stroke="#ff7a45" stroke-width="2" stroke-dasharray="3 3"/>`;o+=`<circle cx="${x}" cy="${y}" r="9" fill="#0b1620" stroke="${best?'#ff5cb4':'#e4edf3'}" stroke-width="2.4"/><rect x="${x-6}" y="${y-1.5}" width="12" height="3" fill="${best?'#ff5cb4':'#e4edf3'}" transform="rotate(-35 ${x} ${y})"/><text x="${x+14}" y="${y+5}" fill="#e4edf3" font-size="14" font-weight="600" paint-order="stroke" stroke="#0f2a3f" stroke-width="4">${a.id}${narrow?'':' '+a.name}${r.hz.air?' ⚠':''}</text>`}
-  const next=replayRoute?along(replayRoute,Math.min(1,replayProgress+.002)):PLAN[1];
-  const prev=replayRoute&&replayProgress>=1?along(replayRoute,.998):P;
-  const hd=bearing(prev,next);
-  o+=`<g transform="translate(${X(P[1])},${Y(P[0])}) rotate(${hd.toFixed(1)})"><path d="M0,-13 L2.4,-4 L12,2 L12,4.5 L2.4,1.5 L2,9 L5,11.5 L5,13 L0,11.5 L-5,13 L-5,11.5 L-2,9 L-2.4,1.5 L-12,4.5 L-12,2 L-2.4,-4 Z" fill="#fff"/></g>`;
-  o+=`<text x="${X(P[1])-14}" y="${Y(P[0])+30}" fill="#fff" font-size="13" text-anchor="end" paint-order="stroke" stroke="#0f2a3f" stroke-width="4">LGD214</text>`;
-  if(!narrow&&st.hems)o+=`<text x="${W-10}" y="${H-12}" fill="#9fb3c2" font-size="12" text-anchor="end">H: hospital with air ambulance · dashed ring: its range · ✕ route enters range</text>`;
-  svg.innerHTML=o;
-  document.getElementById('hazSrc').hidden=!st.haz;document.getElementById('hazLeg').hidden=!st.haz;
-}
-const ro=new ResizeObserver(()=>{if(geoMap){geoMap.invalidateSize({pan:false,animate:false});geoMap.fitBounds(mapBounds,{padding:[0,0],animate:false})}draw()});ro.observe(mapBox);
-function resetReplay(){cancelAnimationFrame(raf);replayRoute=null;replayProgress=1;replayAirport=null;document.getElementById('clock').textContent='21:42Z';document.getElementById('alertBadge').style.visibility='visible';document.getElementById('flightStatus').textContent='Ready to replay';draw()}
-document.getElementById('cond').addEventListener('change',e=>{st.cond=e.target.value;resetReplay()});
-document.querySelectorAll('.chip').forEach(b=>b.addEventListener('click',()=>{const k=b.dataset.src;st[k]=!st[k];b.setAttribute('aria-pressed',String(st[k]));resetReplay()}));
-const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
-let raf=0;
-document.getElementById('replay').addEventListener('click',()=>{
-  document.getElementById('demo').scrollIntoView({behavior:reduce?'auto':'smooth',block:'start'});
-  cancelAnimationFrame(raf);
-  st.t=1;
-  const {win}=renderOpts();
-  replayAirport=win?.a.id||null;
-  replayRoute=win?[...TRACK.slice(1),...win.route.slice(1)]:TRACK.slice(1);
-  replayProgress=0;
-  const status=document.getElementById('flightStatus'),badge=document.getElementById('alertBadge');
-  badge.style.visibility='visible';
-  if(reduce){replayProgress=1;status.textContent=replayAirport?`Landed at ${replayAirport}`:'Replay complete';draw();return}
-  const t0=performance.now(),dur=6000;badge.style.visibility='hidden';
-  status.textContent=replayAirport?`Flying to ${replayAirport}`:'Flight replay';
-  const step=now=>{const f=Math.min(1,(now-t0)/dur);replayProgress=f;draw();document.getElementById('clock').textContent='21:'+String(42+Math.round(6*f)).padStart(2,'0')+'Z';if(f<1)raf=requestAnimationFrame(step);else{badge.style.visibility='visible';status.textContent=replayAirport?`Landed at ${replayAirport}`:'Replay complete'}};
-  raf=requestAnimationFrame(step);
+const scenarios={
+ airport:{title:'Copenhagen traffic collapse',intro:'A replay of the 22 September 2025 airport closure window, using archived ADS-B and a weekday baseline.',stamp:'2025 HISTORICAL REPLAY',stampClass:'',sources:[['ADS-B history','Archived state vectors around EKCH, with feeder coverage checks.'],['Weekday baseline','Same UTC hour on previous Mondays; one of two weeks available.'],['Copernicus imagery','Nearby Sentinel-2 scene as later context, not proof of cause.']],provenance:'adsb.lol archive · baseline window · retrieved timestamps',type:'airport_disruption',event:'0 movements versus 43 expected',summary:'At 20:00 UTC the observed movement count fell to zero. The detector emitted an airport disruption event for 19:00–22:00 UTC.',score:'0.77',confidence:'0.40',evidence:['Hourly movements and baseline comparison','Coverage evidence showing which hours can be trusted','Hashed evidence files; tracks when manoeuvres are available'],channel:'Alerts app · REST · MCP',consumer:'An analyst receives a checked event',body:'Open the alert, inspect the unusual hours and evidence, then decide what further investigation is needed.',api:'GET /v1/events?type=airport_disruption&airfield=EKCH',caveat:'The operational effect is visible; the data does not identify a drone, balloon, weather event or ATC decision.'},
+ maritime:{title:'A listed vessel enters an approach zone',intro:'Observed in the 28 November live AIS rehearsal after an analyst added a 30 nm Gulf of Finland approach zone.',stamp:'OBSERVED LIVE RUN · 28 NOV',stampClass:'observed',sources:[['AIS positions','Digitraffic vessel broadcasts inside the analyst-defined zone.'],['Vessel watchlist','OpenSanctions maritime entries matched by MMSI and IMO.'],['Runtime site registry','A custom XXGOF zone added without restarting the layer.']],provenance:'Digitraffic AIS · OpenSanctions maritime · zone coordinates',type:'watchlist_vessel',event:'GELIOS matched in XXGOF',summary:'A real vessel position matched a listed entity inside the monitored approach zone. Other vessels may appear in a later run.',score:'Watchlist risk',confidence:'Match-based',evidence:['AIS position and track GeoJSON','Watchlist-hit record and source details','SHA-256 digests on served evidence'],channel:'Signed webhook → alerts app',consumer:'A maritime analyst gets a lead',body:'The separate alerts service receives the signed event and shows the vessel, zone, match and evidence for review.',api:'GET /v1/events?type=watchlist_vessel&port=XXGOF',caveat:'The 30 nm zone was chosen by the team. A match means a listed vessel broadcast a position in it; it does not prove misconduct.'},
+ medical:{title:'A possible second consumer: LifeGuard',intro:'A cockpit decision concept that combines several layer queries. Its flight and treatment recommendation remain illustrative.',stamp:'CONCEPT · MOCK DECISION',stampClass:'concept',sources:[['Aircraft and airport status','Live position and airport traffic status are available from layer APIs.'],['Nearby facilities','OpenStreetMap facility context is available where data was collected.'],['Clinical and transfer inputs','Hospital capability, availability and travel times require validation and integration.'],['Hazard zones','The layer serves EFFIS and GDACS hazards; the wildfire shown here is a scenario.']],provenance:'API responses can carry source and retrieval details; this mock uses fixed inputs',type:'COMPOSED QUERIES',event:'LPPT or LPFR for medical diversion?',summary:'A future helper could rank diversion airports by time to appropriate care, showing each factor and its uncertainty.',score:'Not computed',confidence:'Not computed',evidence:['Airport status and aircraft position would be queried','Nearby facility records would need clinical confirmation','The current LifeGuard page demonstrates an illustrative 71 vs 65 minute choice'],channel:'Proposed LifeGuard application',consumer:'A captain sees a reasoned option',body:'The mock compares airports, holding, hospital capability and transfer mode. It is decision support, not a deployed medical service.',api:'GET /v1/status\nGET /v1/live/aircraft\nGET /v1/facilities?near=…\nGET /v1/hazards',caveat:'This is a use-case concept. The static LifeGuard demo has no live API connection, and the local facilities dataset has no Portugal records.'}
+};
+const $=id=>document.getElementById(id);
+function render(key){const s=scenarios[key];if(!s)return;document.querySelectorAll('.tab').forEach(b=>{const yes=b.dataset.scenario===key;b.setAttribute('aria-selected',String(yes));b.tabIndex=yes?0:-1});$('scenario').setAttribute('aria-labelledby','tab-'+key);$('scenarioTitle').textContent=s.title;$('scenarioIntro').textContent=s.intro;$('scenarioStamp').textContent=s.stamp;$('scenarioStamp').className='stamp '+s.stampClass;$('layerLabel').textContent=key==='medical'?'SECLAYER queries':'SECLAYER record';$('sources').replaceChildren(...s.sources.map(([name,desc])=>{const box=document.createElement('div');box.className='source';const strong=document.createElement('strong');strong.textContent=name;const span=document.createElement('span');span.textContent=desc;box.append(strong,span);return box}));$('provenance').textContent=s.provenance;$('eventType').textContent=s.type;$('eventTitle').textContent=s.event;$('eventSummary').textContent=s.summary;$('score').textContent=s.score;$('confidence').textContent=s.confidence;$('evidence').replaceChildren(...s.evidence.map(item=>{const li=document.createElement('li');li.textContent=item;return li}));$('consumerChannel').textContent=s.channel;$('consumerTitle').textContent=s.consumer;$('consumerBody').textContent=s.body;$('apiExample').textContent=s.api;$('caveat').textContent=s.caveat}
+const tabs=[...document.querySelectorAll('.tab')];tabs.forEach((tab,i)=>{tab.addEventListener('click',()=>render(tab.dataset.scenario));tab.addEventListener('keydown',e=>{if(!['ArrowRight','ArrowLeft','Home','End'].includes(e.key))return;e.preventDefault();const next=e.key==='Home'?0:e.key==='End'?tabs.length-1:(i+(e.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length;tabs[next].focus();render(tabs[next].dataset.scenario)})});render('airport');
+const aircraftFrame=$('aircraftFrame');
+$('playAircraft').addEventListener('click',()=>{
+  aircraftFrame.contentWindow?.postMessage({type:'lifeguard-play'},location.protocol==='file:'?'*':location.origin);
+  $('playAircraft').textContent='Replay aircraft flight';
 });
 window.addEventListener('message',event=>{
-  if(!document.documentElement.classList.contains('embedded')||event.source!==parent||event.data?.type!=='lifeguard-play')return;
-  if(location.protocol!=='file:'&&event.origin!==location.origin)return;
-  document.getElementById('replay').click();
+  if(event.source!==aircraftFrame.contentWindow||event.data?.type!=='lifeguard-embed-height')return;
+  const height=Number(event.data.height);
+  if(Number.isFinite(height)&&height>=300&&height<=3000)aircraftFrame.style.height=`${height}px`;
 });
-window.LG={st,evaluate,HAZ};
-draw();
-if(document.documentElement.classList.contains('embedded')){
-  const reportHeight=()=>parent.postMessage({type:'lifeguard-embed-height',height:document.body.scrollHeight},'*');
-  new ResizeObserver(reportHeight).observe(document.body);
-  window.addEventListener('load',reportHeight);
-  reportHeight();
-}
-}
 </script>
 </body>
 </html>
