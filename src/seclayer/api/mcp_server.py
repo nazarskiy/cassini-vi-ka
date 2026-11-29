@@ -19,16 +19,24 @@ from seclayer.api.routes import _baseline_series
 from seclayer.api.status import get_status_cached
 from seclayer.api.shared_views import (
     DEFAULT_RADIUS_KM,
+    HAZARD_DEFAULT_RADIUS_KM,
+    HAZARD_KINDS,
+    HAZARD_MAX_RADIUS_KM,
+    HAZARD_STATUSES,
     RESPONDER_KINDS,
     compact_event_row,
     compact_facility_row,
+    compact_hazard_row,
     dataset_loaded,
     event_context,
     explain_event_text,
+    explain_hazards,
     get_facility_store,
+    get_hazard_store,
     resolve_locator,
 )
 from seclayer.facilities.model import FacilityQuery
+from seclayer.hazards import HazardQuery
 from seclayer.evidence.store import EvidenceIntegrityError, EvidenceNotFound, InvalidEvidenceUri, find_evidence
 from seclayer.filters import EventFilter
 
@@ -101,7 +109,7 @@ def mount_mcp(app: FastAPI) -> None:
                 return None
             store = get_facility_store(app.state)
             ctx = event_context(store, event) if dataset_loaded(store) else None
-            return explain_event_text(event, ctx)
+            return explain_event_text(event, ctx, explain_hazards(get_hazard_store(app.state), event))
 
         text = await asyncio.to_thread(work)
         if text is None:
@@ -184,13 +192,52 @@ def mount_mcp(app: FastAPI) -> None:
                               structuredContent={"result": rows})
 
     @mcp.tool()
+    async def find_hazards(
+        kind: list[str] | str | None = None, near: str | list[float] | None = None,
+        airfield: str | None = None, port: str | None = None, event_id: str | None = None,
+        radius_km: float = HAZARD_DEFAULT_RADIUS_KM, status: list[str] | str | None = None,
+        limit: int = 10,
+    ) -> Annotated[CallToolResult, list[dict]]:
+        """Find fire and flood hazard zones (EFFIS, GDACS; satellite-derived) near a point, airfield, port or event. Not an official warning; burnt areas show what has already burned."""
+        if not 1 <= limit <= 50:
+            raise _tool_error("invalid_limit", "limit must be in 1..50")
+        if not (0 < radius_km <= HAZARD_MAX_RADIUS_KM):  # also rejects NaN
+            raise _tool_error("invalid_radius", "radius_km must be greater than 0 and at most 500")
+        kinds = _as_list(kind)
+        if kinds and any(k not in HAZARD_KINDS for k in kinds):
+            raise _tool_error("invalid_kind", f"kind must be one of {', '.join(HAZARD_KINDS)}")
+        statuses = _as_list(status)
+        if statuses and any(x not in HAZARD_STATUSES for x in statuses):
+            raise _tool_error("invalid_status", f"status must be one of {', '.join(HAZARD_STATUSES)}")
+
+        def work():
+            centre = resolve_locator(app.state, near=near, airfield=airfield, port=port, event_id=event_id)
+            store = get_hazard_store(app.state)
+            hits, _ = store.query(HazardQuery(kinds=kinds, statuses=statuses, near=centre, radius_km=radius_km,
+                                              limit=limit))
+            return [compact_hazard_row(h) for h in hits]
+
+        try:
+            rows = await asyncio.to_thread(work)
+        except ValueError as exc:
+            msg = str(exc)
+            code = msg.split(": ", 1)[0] if ": " in msg else "invalid_parameter"
+            raise _tool_error(code, msg.split(": ", 1)[-1]) from None
+        if not rows:
+            return CallToolResult(content=[TextContent(type="text", text="no hazards match")],
+                                  structuredContent={"result": []})
+        return CallToolResult(content=[TextContent(type="text", text=json.dumps(r, separators=(",", ":"))) for r in rows],
+                              structuredContent={"result": rows})
+
+    @mcp.tool()
     async def get_event_context(id: str) -> dict:
-        """Nearby hospitals, police stations and fire stations for an event (25 km; OpenStreetMap, no live availability)."""
+        """Nearby hospitals, police stations and fire stations for an event (25 km; OpenStreetMap, no live availability), plus fire and flood hazards within 50 km."""
         def work():
             event = app.state.event_store.get(id)
             if event is None:
                 return None
-            return event_context(get_facility_store(app.state), event, DEFAULT_RADIUS_KM)
+            return event_context(get_facility_store(app.state), event, DEFAULT_RADIUS_KM,
+                                 hazard_store=get_hazard_store(app.state))
 
         ctx = await asyncio.to_thread(work)
         if ctx is None:

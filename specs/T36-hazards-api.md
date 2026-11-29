@@ -307,4 +307,8 @@ Reviewer verdict (29 Nov): **CHANGES** (reconcile with T35; the rest of the desi
 APPROVE. Revision 1 resolves items 1–12; reconciled with approved T35.
 
 ## Deviations
-(empty)
+T36a (implemented 29 Nov):
+- Added one helper not in the spec: `shared_views.explain_hazards(store, event) -> {"retrieved_at", "items"} | None` (None when `hazards_loaded` is false); MCP uses it, T36b should too. The `get_hazard_store` / `event_hazards` / `hazards_loaded` / `hazard_lines` / `explain_event_text(event, context, hazards)` signatures are as specified.
+- `params.build_hazard_query` imports `HAZARD_KINDS`/`HAZARD_STATUSES` from `shared_views` inside the function (same lazy-import style as `parse_lonlat`).
+- `/v1/hazards/geojson` properties are `hazard_row` minus `geometry` (so they include `distance_km`, null without `near`).
+- Fixture tests: the port test uses catalog ports PTLEI (Leixoes, near Porto) and PTFAO (Faro), the catalog fallback of `resolve_locator`; `test_explain_event_no_snapshot_unchanged` compares against the imported `GOLDEN_EXPLAIN` and `golden_event()` directly.

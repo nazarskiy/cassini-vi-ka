@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import math
+import typing
 from typing import Any
 
 from seclayer.facilities.model import FacilityHit
 from seclayer.facilities.store import FacilityStore
+from seclayer.hazards import HazardHit, HazardQuery, HazardStore, Kind, Status
 from seclayer.models import Event, Subject, SubjectKind
 from seclayer.sites import load_port_catalog, lookup_airfield
 
@@ -14,6 +16,16 @@ RESPONDER_KINDS: tuple[str, ...] = ("hospital", "police", "fire_station")
 DEFAULT_RADIUS_KM = 25.0
 CONTEXT_PER_KIND = 3
 _KIND_LABEL = {"hospital": "Hospital", "police": "Police", "fire_station": "Fire station"}
+
+HAZARD_KINDS: tuple[str, ...] = typing.get_args(Kind)
+HAZARD_STATUSES: tuple[str, ...] = typing.get_args(Status)
+HAZARD_CONTEXT_RADIUS_KM = 50.0
+HAZARD_CONTEXT_LIMIT = 10
+HAZARD_EXPLAIN_LINES = 5
+HAZARD_DEFAULT_RADIUS_KM = 50.0
+HAZARD_MAX_RADIUS_KM = 500.0
+_HAZARD_LABEL = {"wildfire": "Wildfire", "burnt_area": "Burnt area", "flood": "Flood", "other": "Hazard"}
+_STATUS_RANK = {"active": 0, "recent": 1, "past": 2}
 
 _NEW_SUBJECT_KEYS = ("mmsi", "imo", "name", "flag", "port")
 
@@ -68,16 +80,63 @@ def compact_facility_row(hit: FacilityHit) -> dict:
             "phone": f.phone, "description": f.description}
 
 
+def get_hazard_store(state) -> HazardStore:
+    """state.hazard_store after reload_if_changed() (stat only; never raises)."""
+    store = state.hazard_store
+    store.reload_if_changed()
+    return store
+
+
+def hazard_row(hit: HazardHit) -> dict:
+    """Hazard fields plus distance_km. `geometry` is whatever the store returned (None unless asked for)."""
+    data = hit.hazard.model_dump(mode="json")
+    data["distance_km"] = hit.distance_km
+    return data
+
+
+def compact_hazard_row(hit: HazardHit) -> dict:
+    h = hit.hazard
+    return {"id": h.id, "kind": h.kind, "status": h.status, "name": h.name, "severity": h.severity,
+            "area_ha": h.area_ha, "country": h.country, "distance_km": hit.distance_km,
+            "observed_at": h.model_dump(mode="json")["observed_at"], "source": h.source.name}
+
+
+def hazards_loaded(store: HazardStore) -> bool:
+    """True when a snapshot exists: some source succeeded at least once, or there are rows."""
+    cov = store.coverage()
+    return cov["retrieved_at"] is not None or cov["total"] > 0
+
+
 def event_point(event: Event) -> tuple[float, float]:
     p = event.location.point
     return (float(p[0]), float(p[1]))
 
 
-def event_context(store: FacilityStore, event: Event, radius_km: float = DEFAULT_RADIUS_KM) -> dict:
+def event_hazards(store: HazardStore, event: Event) -> list[dict]:
+    """Up to 10 hazards within 50 km of the event point: active first, then recent, past; nearest first."""
+    # 500 is the model maximum; a 50 km radius keeps the set small, so a far active hazard is never cut early.
+    hits, _ = store.query(HazardQuery(near=event_point(event), radius_km=HAZARD_CONTEXT_RADIUS_KM, limit=500))
+    rows = [hazard_row(h) for h in hits]
+    rows.sort(key=lambda r: (_STATUS_RANK[r["status"]], r["distance_km"]))
+    return rows[:HAZARD_CONTEXT_LIMIT]
+
+
+def explain_hazards(store: HazardStore, event: Event) -> dict | None:
+    """The `hazards` argument of explain_event_text: None when no snapshot is loaded."""
+    if not hazards_loaded(store):
+        return None
+    return {"retrieved_at": store.coverage()["retrieved_at"], "items": event_hazards(store, event)}
+
+
+def event_context(store: FacilityStore, event: Event, radius_km: float = DEFAULT_RADIUS_KM,
+                  hazard_store: HazardStore | None = None) -> dict:
     point = event_point(event)
     hits = store.nearest(point, radius_km, per_kind=CONTEXT_PER_KIND)
-    return {"event_id": event.id, "point": [point[0], point[1]], "radius_km": float(radius_km),
-            "responders": {k: [facility_row(h) for h in v] for k, v in hits.items()}}
+    out = {"event_id": event.id, "point": [point[0], point[1]], "radius_km": float(radius_km),
+           "responders": {k: [facility_row(h) for h in v] for k, v in hits.items()}}
+    if hazard_store is not None:
+        out["hazards"] = event_hazards(hazard_store, event)
+    return out
 
 
 def dataset_loaded(store: FacilityStore) -> bool:
@@ -169,7 +228,33 @@ def _responder_line(f: dict, label: str) -> str:
     return head + (f" ({'; '.join(parts)})" if parts else "")
 
 
-def explain_event_text(event: Event, context: dict | None = None) -> str:
+def _minute_z(ts: str) -> str:
+    return ts[:16] + "Z"
+
+
+def _hazard_line(h: dict) -> str:
+    label = _HAZARD_LABEL.get(h["kind"], "Hazard")
+    status = h["status"] + (f", {h['severity']}" if h.get("severity") else "")
+    d = h.get("distance_km")
+    where = "inside the zone" if d == 0 else f"{d:.1f} km"
+    return f"- {label} ({status}): {h.get('name') or 'unnamed'}, {where}, observed {_minute_z(h['observed_at'])}, {h['source']['name']}"
+
+
+def hazard_lines(items: list[dict], retrieved_at: str | None) -> list[str]:
+    snap = f", snapshot {_minute_z(retrieved_at)}" if retrieved_at else ""
+    radius = f"{HAZARD_CONTEXT_RADIUS_KM:g}"
+    lines = [f"Nearby hazards (EFFIS/GDACS, Copernicus-derived{snap}, within {radius} km of the event point; "
+             "not an official warning):"]
+    if not items:
+        lines.append(f"- none within {radius} km")
+        return lines
+    lines.extend(_hazard_line(h) for h in items[:HAZARD_EXPLAIN_LINES])
+    if len(items) > HAZARD_EXPLAIN_LINES:
+        lines.append(f"- … and {len(items) - HAZARD_EXPLAIN_LINES} more within {radius} km")
+    return lines
+
+
+def explain_event_text(event: Event, context: dict | None = None, hazards: dict | None = None) -> str:
     lines = [f"{event.type.value}: {event.summary}", f"Score: {event.score}; confidence: {event.confidence}."]
     sea = event.subject.kind in (SubjectKind.vessel, SubjectKind.port)
     if sea:
@@ -181,6 +266,8 @@ def explain_event_text(event: Event, context: dict | None = None) -> str:
         lines.append(f"Evidence {ev.id}: kind={ev.kind.value}, source={ev.source}, captured_at={ev.captured_at}, sha256={ev.sha256}, uri={ev.uri}.")
     if context is not None:
         lines.extend(responders_lines(context))
+    if hazards is not None:
+        lines.extend(hazard_lines(hazards["items"], hazards["retrieved_at"]))
     if sea:
         lines.append("AIS identity is self-reported and can be wrong or spoofed; "
                      "a list match is not proof of sanctions evasion.")

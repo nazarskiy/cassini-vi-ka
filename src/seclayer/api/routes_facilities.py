@@ -15,7 +15,7 @@ from seclayer.api.params import (
 )
 from seclayer.api.routes import _event_or_404, json_response, protected
 from seclayer.api.schemas import EventContext, FacilitiesPage, FacilityCoverage, FacilityItem
-from seclayer.api.shared_views import DEFAULT_RADIUS_KM, event_context, facility_row, get_facility_store
+from seclayer.api.shared_views import DEFAULT_RADIUS_KM, event_context, facility_row, get_facility_store, get_hazard_store
 
 # Registration order is the contract: /facilities/coverage before /facilities/{facility_id}.
 
@@ -82,4 +82,5 @@ def get_event_context(request: Request, event_id: str,
                       radius_km: float = Query(DEFAULT_RADIUS_KM, gt=0, le=FACILITY_MAX_RADIUS_KM)) -> JSONResponse:
     event = _event_or_404(request, event_id)
     store = get_facility_store(request.app.state)
-    return json_response(EventContext(**event_context(store, event, radius_km)))
+    return json_response(EventContext(**event_context(store, event, radius_km,
+                                                        hazard_store=get_hazard_store(request.app.state))))

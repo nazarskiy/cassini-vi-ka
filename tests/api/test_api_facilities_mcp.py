@@ -65,7 +65,7 @@ def test_mcp_lists_new_tools(fapp):
     async def fn(s):
         return {t.name for t in (await s.list_tools()).tools}
     assert mcp_run(fapp, fn) == {"query_events", "get_event", "explain_event", "compare_to_baseline", "get_evidence",
-                                 "get_status", "find_facilities", "get_event_context"}
+                                 "get_status", "find_facilities", "get_event_context", "find_hazards"}
 
 
 def _sorted_compact(rs):

@@ -2,12 +2,14 @@
 
 import math
 from collections.abc import Callable
+from datetime import UTC
 
 from fastapi import HTTPException, Query, Request
 from pydantic import ValidationError
 
 from seclayer.facilities.model import FacilityQuery
 from seclayer.filters import EventFilter
+from seclayer.hazards import HazardQuery
 
 API_DEFAULT_LIMIT: int = 50
 API_MAX_LIMIT: int = 100  # below EventStore.MAX_LIMIT (500) on purpose
@@ -106,21 +108,49 @@ def _split(values: list[str] | None, lower: bool = True) -> list[str] | None:
     return out or None
 
 
+def _parse_bbox(bbox: str) -> tuple[float, float, float, float]:
+    try:
+        box = tuple(float(p) for p in bbox.split(","))
+    except ValueError:
+        raise ValueError("bbox must be minLon,minLat,maxLon,maxLat") from None
+    if (len(box) != 4 or not all(math.isfinite(x) for x in box) or box[0] >= box[2] or box[1] >= box[3]
+            or not (-180 <= box[0] and box[2] <= 180 and -90 <= box[1] and box[3] <= 90)):
+        raise ValueError("bbox must be minLon,minLat,maxLon,maxLat with min < max in range")
+    return box
+
+
 def build_facility_query(*, kind, country, bbox, near, radius_km, speciality, emergency, q, limit, cursor) -> FacilityQuery:
     """Raises ValueError (incl. pydantic ValidationError) on bad input; callers map it to 422 invalid_parameter."""
     kinds = _split(kind)
     if kinds and any(k not in _FACILITY_KINDS for k in kinds):
         raise ValueError("kind must be one of hospital, police, fire_station")
-    box = None
-    if bbox is not None:
-        try:
-            box = tuple(float(p) for p in bbox.split(","))
-        except ValueError:
-            raise ValueError("bbox must be minLon,minLat,maxLon,maxLat") from None
-        if (len(box) != 4 or not all(math.isfinite(x) for x in box) or box[0] >= box[2] or box[1] >= box[3]
-                or not (-180 <= box[0] and box[2] <= 180 and -90 <= box[1] and box[3] <= 90)):
-            raise ValueError("bbox must be minLon,minLat,maxLon,maxLat with min < max in range")
+    box = _parse_bbox(bbox) if bbox is not None else None
     return FacilityQuery(
         kinds=kinds, country=country.strip().upper() if country else None, bbox=box,
         near=parse_lonlat(near) if near is not None else None, radius_km=radius_km,
         specialities=_split(speciality), emergency=emergency, q=q or None, limit=limit, cursor=cursor)
+
+
+HAZARD_QUERY_PARAMS: frozenset[str] = frozenset(
+    {"kind", "status", "country", "bbox", "near", "radius_km", "since", "geometry", "limit", "cursor"}
+)
+GEOJSON_QUERY_PARAMS: frozenset[str] = HAZARD_QUERY_PARAMS - {"geometry", "cursor"}
+
+
+def build_hazard_query(*, kind, status, country, bbox, near, radius_km, since, limit, cursor) -> HazardQuery:
+    """Raises ValueError (incl. pydantic ValidationError) on bad input; callers map it to 422 invalid_parameter."""
+    from seclayer.api.shared_views import HAZARD_KINDS, HAZARD_STATUSES
+
+    kinds = _split(kind)
+    if kinds and any(k not in HAZARD_KINDS for k in kinds):
+        raise ValueError(f"kind must be one of {', '.join(HAZARD_KINDS)}")
+    statuses = _split(status)
+    if statuses and any(s not in HAZARD_STATUSES for s in statuses):
+        raise ValueError(f"status must be one of {', '.join(HAZARD_STATUSES)}")
+    if since is not None and since.tzinfo is None:
+        since = since.replace(tzinfo=UTC)
+    return HazardQuery(
+        kinds=kinds, statuses=statuses, country=country.strip().upper() if country else None,
+        bbox=_parse_bbox(bbox) if bbox is not None else None,
+        near=parse_lonlat(near) if near is not None else None, radius_km=radius_km, since=since,
+        limit=limit, cursor=cursor)
