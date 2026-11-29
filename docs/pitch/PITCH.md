@@ -323,8 +323,8 @@ Read this honestly: the zone in the end-to-end run was chosen by us after the 12
 - Live: METAR (NOAA Aviation Weather Center) at monitored airfields and Open-Meteo at ports, refreshed every 10 min. Past events: ERA5 reanalysis (Copernicus Climate Change Service, via Open-Meteo). The board shows a weather chip per site.
 
 ### 14.2 Backtest check (archived METARs, `docs/pitch/results/weather/closures_metar.md`)
-- **Weather was benign at the onset of 8 of the 8 closures checked** (EKCH, EDDM ×2, EYVI ×3, EBBR, EBLG).
-- **Benign for the whole closure in 6 of 8** (EKCH 22 Sep: 9999, 6–9 kt; EBBR 4 Nov: CAVOK, ≤ 16 kt; EDDM 3 Oct, EYVI 4 and 25 Oct, EBLG 4 Nov: CAVOK or 9999).
+- **Weather was benign at the onset of all 9 ground-truth closures** (EKCH, ENGM, EDDM ×2, EYVI ×3, EBBR, EBLG).
+- **Benign for the whole closure in 7 of 9** (EKCH 22 Sep: 9999, 6–9 kt; EBBR 4 Nov: CAVOK, ≤ 16 kt; ENGM 22 Sep, EDDM 3 Oct, EYVI 4 and 25 Oct, EBLG 4 Nov: CAVOK or 9999).
 - Two exceptions, shown and not hidden:
   - **EDDM 2 Oct:** CAVOK at onset; fog patches from 20:50 UTC and fog at 900 m visibility by 22:50. Weather may have prolonged the closure; it did not start it.
   - **EYVI 30 Oct (our one miss):** low cloud (ceiling 500–700 ft) with light rain, so marginal. Low cloud plausibly hid the balloons and kept traffic patterns odd.
