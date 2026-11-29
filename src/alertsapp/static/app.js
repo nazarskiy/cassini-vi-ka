@@ -66,6 +66,7 @@
     const sec=document.createElement('section');sec.className='detail-section';const eh=document.createElement('h3');eh.textContent='Evidence';sec.append(eh);const evid=Array.isArray(e.evidence)?e.evidence:[];if(!evid.length){const p=document.createElement('p');p.className='subtle';p.textContent='No evidence attached to this alert.';sec.append(p);}else for(const item of evid){const card=document.createElement('div');card.className='evidence-item';const info=document.createElement('div');const nm=document.createElement('div');nm.className='evidence-name';nm.textContent=item.kind||'Evidence';const src=document.createElement('div');src.className='evidence-source';src.textContent=item.source||'Source not specified';info.append(nm,src);const btn=document.createElement('button');btn.className='button';btn.textContent='View';btn.addEventListener('click',()=>viewEvidence(a,item,card));card.append(info,btn);sec.append(card);}detail.append(sec);
     renderResponders(a);
     renderHazards(a);
+    renderWeather(a);
   }
   const contextCache = new Map();
   function contextFor(a) {
@@ -106,6 +107,33 @@
       if (state.selected !== a.id || !sec.isConnected) return;
       sec.remove();
     });
+  }
+  function renderWeather(a) {
+    const BH = window.BoardHelpers; if (!BH) return;
+    const sec = document.createElement('section'); sec.className = 'detail-section weather'; const h = document.createElement('h3'); h.textContent = 'Weather at event time'; sec.append(h);
+    const body = document.createElement('div'); sec.append(body); body.append(textNode('Loading weather…', 'subtle')); detail.append(sec);
+    contextFor(a).then(ctx => {
+      if (state.selected !== a.id || !sec.isConnected) return;
+      const w = ctx?.weather;
+      if (w === null) { body.replaceChildren(textNode('No weather record near this event', 'subtle')); return; }
+      const m = BH.weatherEventModel(w, Date.parse(eventOf(a)?.time?.start));
+      if (!m) { sec.remove(); return; }
+      paintWeather(body, m, BH);
+    }, () => {
+      if (state.selected !== a.id || !sec.isConnected) return;
+      sec.remove();
+    });
+  }
+  function paintWeather(body, m, BH) {
+    body.replaceChildren();
+    const l1 = document.createElement('div'); l1.className = 'responder-name'; const hl = document.createElement('strong'); hl.textContent = m.headline; l1.append(hl); body.append(l1);
+    if (m.detail) body.append(textNode(m.detail, 'responder-line'));
+    const row = document.createElement('div'); row.className = 'wx-assess';
+    const pill = document.createElement('span'); pill.className = `pill wx-pill wx-${m.assessment}`;
+    pill.textContent = `${BH.WEATHER_GLYPHS[m.assessment]} ${m.assessment}${m.reasons.length ? `: ${m.reasons.join(', ')}` : ''}`; row.append(pill); body.append(row);
+    body.append(textNode(m.verdict.charAt(0).toUpperCase() + m.verdict.slice(1), 'responder-line'));
+    if (m.caveat) body.append(textNode(m.caveat, 'subtle'));
+    if (m.attribution) body.append(textNode(`${m.attribution}. Not an aviation weather briefing.`, 'subtle responders-source'));
   }
   function paintHazards(body, hazards, BH) {
     body.replaceChildren();

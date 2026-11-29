@@ -33,3 +33,7 @@
 
 .haz-legend{margin:6px 0}.haz-chip{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);background:#fff;border-radius:14px;padding:2px 9px;font-size:12px}.haz-dot{display:inline-block;width:10px;height:10px;border-radius:50%}
 .haz-popup .subtle{margin:2px 0}.haz-popup a{font-size:12px;display:inline-block;margin-top:4px}.hazards .hazard .pill{font-size:10px}
+
+.site-wx{margin-top:3px}.wx-chip{display:inline-block;max-width:100%;white-space:normal;overflow-wrap:anywhere;border:1px solid var(--line);border-radius:10px;padding:1px 8px;font-size:11px;font-weight:600}
+.wx-benign{background:#e3f3e7;color:#216b34;border-color:#b6dcc0}.wx-marginal{background:#fdf1dc;color:#8a5a0c;border-color:#e8c88c}.wx-severe{background:#fbe6e1;color:#a2321f;border-color:#eba99c}.wx-stale{background:#eef1f3;color:#697887;border-color:#d3d9de}
+.weather .wx-assess{margin:4px 0}.weather .wx-pill{font-size:11px;white-space:normal}

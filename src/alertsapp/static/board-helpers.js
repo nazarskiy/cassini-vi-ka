@@ -632,6 +632,69 @@
   function hazardsShouldRun(s) { return liveShouldRun(s); }
   function hazardsInitialOn(stored) { return stored === '1'; }
 
+  // ---- Weather chip and event line (T41) ----------------------------------------------------
+  var WEATHER_STALE_MS = 3 * 3600 * 1000;
+  var WEATHER_GLYPHS = { benign: '●', marginal: '▲', severe: '■' };
+  var WEATHER_VERDICTS = {
+    benign: 'benign: weather unlikely to explain the disruption',
+    marginal: 'marginal: weather may have contributed, not conclusive',
+    severe: 'severe: weather may explain it'
+  };
+  var WEATHER_ERA5_CAVEAT = 'ERA5 is ~31 km reanalysis without visibility or ceiling, so fog cannot be ruled out';
+  function validAssessment(a) { return typeof a === 'string' && WEATHER_GLYPHS.hasOwnProperty(a); }
+  function formatVisibility(m) {
+    if (!isNum(m) || m < 0) return null;
+    if (m >= 10000) return '10 km+';
+    if (m < 1000) return Math.round(m) + ' m';
+    return fmtNum(m / 1000, 1) + ' km';
+  }
+  function hhmmZ(ms) {
+    if (!isNum(ms)) return '';
+    var d = new Date(ms);
+    return ('0' + d.getUTCHours()).slice(-2) + ':' + ('0' + d.getUTCMinutes()).slice(-2) + 'Z';
+  }
+  function weatherChipModel(w, nowMs) {
+    if (!isObj(w) || !validAssessment(w.assessment)) return null;
+    var now = isNum(nowMs) ? nowMs : Date.now();
+    var parts = [], cat = str(w.flight_category), vis = formatVisibility(w.visibility_m);
+    if (cat) parts.push(cat);
+    if (isNum(w.wind_kt)) parts.push(Math.round(w.wind_kt) + ' kt');
+    if (vis) parts.push(vis);
+    var t = typeof w.observed_at === 'string' ? Date.parse(w.observed_at) : NaN;
+    var stale = isNaN(t) || now - t > WEATHER_STALE_MS;
+    var text = WEATHER_GLYPHS[w.assessment] + ' ' + (parts.length ? parts.join(' · ') : w.assessment) + (stale ? ' (old)' : '');
+    var title = humanize(w.assessment) + ' weather, observed ' + (isNaN(t) ? 'at an unknown time' : hhmmZ(t)) +
+      '. METAR/Open-Meteo; not an aviation briefing.';
+    return { text: text, tone: stale ? 'stale' : w.assessment, title: title };
+  }
+  function weatherEventModel(w, eventStartMs) {
+    if (!isObj(w) || !validAssessment(w.assessment)) return null;
+    var src = isObj(w.source) ? w.source : {}, name = str(src.name), lower = name.toLowerCase();
+    var era5 = w.kind === 'reanalysis' || lower.indexOf('era5') >= 0;
+    var label = era5 ? 'ERA5 reanalysis' : lower.indexOf('metar') >= 0 ? 'METAR' : lower.indexOf('open-meteo') >= 0 ? 'Open-Meteo' : 'Observation';
+    var obs = typeof w.observed_at === 'string' ? Date.parse(w.observed_at) : NaN;
+    var head = label + (str(w.site) ? ' ' + str(w.site) : '') + (isNaN(obs) ? '' : ', ' + hhmmZ(obs));
+    if (!isNaN(obs) && isNum(eventStartMs)) {
+      var diff = Math.round((obs - eventStartMs) / 60000);
+      head += ', ' + Math.abs(diff) + ' min ' + (diff < 0 ? 'before' : 'after') + ' event start';
+    }
+    var d = [];
+    if (isNum(w.wind_kt)) {
+      d.push('wind ' + (isNum(w.wind_dir_deg) ? Math.round(w.wind_dir_deg) + '° ' : '') + Math.round(w.wind_kt) + ' kt' +
+        (isNum(w.gust_kt) ? ' gusting ' + Math.round(w.gust_kt) : ''));
+    }
+    var vis = formatVisibility(w.visibility_m);
+    if (vis) d.push('visibility ' + vis);
+    if (isNum(w.ceiling_ft)) d.push('ceiling ' + Math.round(w.ceiling_ft) + ' ft');
+    if (str(w.flight_category)) d.push(str(w.flight_category));
+    var attribution = era5 ? 'ERA5 via Open-Meteo, Copernicus C3S, CC BY 4.0'
+      : lower.indexOf('metar') >= 0 ? 'NOAA AWC METAR, public domain'
+      : lower.indexOf('open-meteo') >= 0 ? 'Weather data by Open-Meteo.com, CC BY 4.0' : null;
+    return { headline: head, detail: d.join(' · '), assessment: w.assessment,
+      reasons: Array.isArray(w.assessment_reasons) ? w.assessment_reasons.filter(function (r) { return typeof r === 'string' && r.trim(); }) : [],
+      verdict: WEATHER_VERDICTS[w.assessment], caveat: era5 ? WEATHER_ERA5_CAVEAT : null, attribution: attribution };
+  }
+
   var api = {
     AIRFIELD_ID: AIRFIELD_ID, LOCODE: LOCODE, STATE_COLORS: STATE_COLORS, STATE_LABELS: STATE_LABELS,
     fmtNum: fmtNum, fmtAge: fmtAge, siteState: siteState, formatAirfieldLine: formatAirfieldLine,
@@ -661,7 +724,9 @@
     hazardStyle: hazardStyle, hazardPointRadius: hazardPointRadius, mergeHazards: mergeHazards,
     countHazardsByKind: countHazardsByKind, formatArea: formatArea, formatHazardDistance: formatHazardDistance,
     hazardSafeUrl: hazardSafeUrl, hazardPopupModel: hazardPopupModel, sortHazards: sortHazards,
-    hazardsStatusText: hazardsStatusText, hazardsShouldRun: hazardsShouldRun, hazardsInitialOn: hazardsInitialOn
+    hazardsStatusText: hazardsStatusText, hazardsShouldRun: hazardsShouldRun, hazardsInitialOn: hazardsInitialOn,
+    WEATHER_STALE_MS: WEATHER_STALE_MS, WEATHER_GLYPHS: WEATHER_GLYPHS, WEATHER_VERDICTS: WEATHER_VERDICTS,
+    weatherChipModel: weatherChipModel, weatherEventModel: weatherEventModel, formatVisibility: formatVisibility
   };
   root.BoardHelpers = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

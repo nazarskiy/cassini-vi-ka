@@ -329,6 +329,11 @@
       if (!s) line2.textContent = st.overview.status_error ? 'Live status unavailable' : 'Waiting for first poll';
       else line2.textContent = kind === 'airfields' ? H.formatAirfieldLine(s) : H.formatPortLine(s);
       btn.append(line2);
+      var wxm = s ? H.weatherChipModel(s.weather, Date.now()) : null;
+      if (wxm) {
+        var wxc = el('span', 'wx-chip wx-' + wxm.tone, wxm.text); wxc.title = wxm.title;
+        var wxd = el('div', 'site-wx'); wxd.append(wxc); btn.append(wxd);
+      }
       if (kind === 'ports' && s) {
         var w = H.formatWatchlisted(s.watchlisted_now);
         if (w) btn.append(el('div', 'site-watch', w));

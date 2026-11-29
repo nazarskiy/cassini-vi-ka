@@ -305,6 +305,44 @@ Business ask: fetch potentially dangerous areas (fires, floods) derived from spa
 - **LifeGuard landing:** the mocked diversion demo gains a "Hazards" source chip. A hazard zone (from a real snapshot when one exists near the scenario, otherwise a clearly labelled scenario hazard) is drawn on the map, and an airport, hospital or route leg inside it is marked degraded and penalised in the ranking.
 - **Limits:** burnt areas show what has already burned, not what is burning; satellite fire detection lags hours; GDACS footprints are approximate; late-November fire activity in Europe is low, so the live layer may be near-empty; this is not an official warning service.
 
+### 4.9 Weather at sites and events (approved 29 Nov)
+Business ask: fetch weather for the project. Main use: rule weather in or out as the cause of an `airport_disruption` ("wasn't that just fog?"). Additive: the event schema and detectors are unchanged; weather context is computed on read.
+- **Sources** (public, no key; each fails soft, verified 29 Nov):
+  - METAR (NOAA Aviation Weather Center, `https://aviationweather.gov/api/data/metar?ids=…&format=json`, US public domain): official observations at monitored airfields.
+  - Open-Meteo forecast API (`https://api.open-meteo.com/v1/forecast`, CC BY 4.0): current conditions at monitored ports (and airfields without a METAR).
+  - Open-Meteo archive API (`https://archive-api.open-meteo.com/v1/archive`, ERA5 reanalysis from Copernicus C3S, CC BY 4.0): hourly history for past events (backtest). ERA5 has no visibility or ceiling.
+- **Weather record:**
+```jsonc
+{
+  "id": "metar-EKCH-20261129T1050Z",       // URL-safe: source prefix + site + observed time
+  "site": "EKCH", "site_kind": "airfield | port | point",
+  "point": [lon, lat],
+  "observed_at": "…Z",
+  "kind": "observation | reanalysis",       // METAR / Open-Meteo current = observation; ERA5 = reanalysis
+  "temp_c": 1.0, "wind_dir_deg": 150, "wind_kt": 19, "gust_kt": null,
+  "visibility_m": 10000, "ceiling_ft": 1400, "cloud_cover_pct": 100,
+  "precip_mm": 0.0, "weather_code": 3,      // WMO code (Open-Meteo); null for METAR
+  "wx": "-RA BR",                           // METAR present weather; null otherwise
+  "flight_category": "VFR | MVFR | IFR | LIFR | null",
+  "raw": "METAR EKCH 291050Z …",            // raw METAR text or null
+  "assessment": "benign | marginal | severe",
+  "assessment_reasons": ["ceiling 1400 ft"],   // this sample is marginal under the rule below
+  "source": {"name": "NOAA AWC METAR | Open-Meteo | Open-Meteo ERA5", "license": "…", "url": "…", "retrieved_at": "…Z"}
+}
+```
+  - **Assessment rule** (fixed; unknown values are skipped): `severe` if visibility < 1500 m, ceiling < 500 ft, wind ≥ 30 kt, gust ≥ 40 kt, thunderstorm (METAR `TS`, WMO 95–99) or freezing precipitation (METAR `FZ`, WMO 56, 57, 66, 67); else `marginal` if visibility < 5000 m, ceiling < 1500 ft, wind ≥ 20 kt, gust ≥ 30 kt, snow (WMO 71–77, 85, 86, METAR `SN`) or fog (WMO 45, 48, METAR `FG`); else `benign`. Each trigger adds a reason string.
+- **Storage and ingest:** `data/weather.parquet` (append, dedupe on `id`, rows older than 14 days dropped except `reanalysis`) plus `data/weather_meta.json`, written only by the layer process. `python -m seclayer.weather fetch` runs once for all monitored sites; `python -m seclayer.weather backfill` fetches ERA5 hourly rows for every stored event's airfield or port (event window ± 3 h). The live runner runs a weather thread every 10 min (`--no-weather` disables it). The layer never calls the sources on a request path. A `weather` feed appears in `/v1/status` (feed `domain` gains `weather`).
+- **REST** (under `X-API-Key`):
+  | Method | Path | Returns |
+  |---|---|---|
+  | GET | `/v1/weather?airfield=&port=&near=lon,lat&radius_km=25&at=&limit=` | `{items}`: without `at`, the latest record per site (all monitored sites if no site filter); with `at` (ISO time), the record nearest that time within ± 3 h per site. `limit` ≤ 200 (default 50). With `near`, items carry `distance_km`. |
+  | GET | `/v1/events/{id}/context` | gains `weather`: the record nearest `time.start` within ± 3 h at the event's airfield or port (else the nearest site within 25 km), or null |
+  - `/v1/status` site rows gain `weather: {assessment, flight_category, wind_kt, visibility_m, observed_at} | null`.
+- **MCP** (read-only): `get_weather(airfield | port | event_id | near, at?)`. `explain_event` gains a "Weather at event time" section: conditions, assessment, and a one-line verdict ("benign: weather unlikely to explain the disruption" / "marginal: weather may have contributed, not conclusive" / "severe: weather may explain it").
+- **A2A:** skill `get_weather`; text parser adds `weather at EKCH`, `weather at port FIHEL`, `weather for evt_…`.
+- **Alerts app:** board site rows show a weather chip (assessment colour, wind, visibility); the event detail shows a "Weather at event time" line. Both via the public API.
+- **Limits:** METAR is hourly and only at airports with a station; Open-Meteo current values are model-based, not measured; ERA5 is ~31 km reanalysis without visibility, so fog cannot be ruled out for backtest events; this is not an aviation weather briefing.
+
 ## 5. Plan and task board
 Approved 28 Nov.
 
@@ -359,6 +397,9 @@ Approved 28 Nov.
 | T37a | LifeGuard landing hazard chip (default off), scenario Monchique wildfire zone, degraded ranking | – | [T37](specs/T37-hazards-ui.md) | done | §4.8; spec approved after 2 rounds. 4 tests; headless (system Chrome) 1280 + 400 px: 0 JS errors, no overflow. STEMI t=1: chip off LPFR 65 vs LPPT 71; on LPFR 75 → LPPT |
 | T37b | Alerts board "Hazards" layer + event detail "Nearby hazards" via proxy | T36 | [T37](specs/T37-hazards-ui.md) | done | §4.8. Alerts pytest 200 passed, 1 skipped; node 70 passed; headless vs fake layer 25/25; orchestrator e2e vs real layer + real data: 333 hazards drawn, 0 JS errors |
 | T38 | LifeGuard "IRIS² link" chip (simulated EU secure-satellite delivery: map link + Delivery card, ranking unchanged) + PITCH.md §13 | – | [T38](specs/T38-iris2-link.md) | done | User ask 29 Nov "add IRIS² to the project", option B (pitch + landing only, no Contract change). IRIS² not in service (~2030), no API: everything labelled simulated. Spec approved by orchestrator (no separate reviewer, deadline). 9 static tests (landing 13 passed); headless system Chrome 1280 + 400 px 36/36: ranking identical chip on/off for all conditions, 0 JS errors, no overflow |
+| T39 | Weather data: `seclayer.weather` (model, assessment rule, METAR + Open-Meteo + ERA5 fetchers, `WeatherStore`), `fetch`/`backfill` CLI, 10-min live thread `--no-weather` | – | [T39](specs/T39-weather.md) | approved | §4.9; user ask 29 Nov, option 1; minimal tests (user) |
+| T40 | Weather exposure: REST `/v1/weather`, context `weather`, status site `weather` + `weather` feed, MCP `get_weather`, explain "Weather at event time", A2A skill + text | T39 | [T39](specs/T39-weather.md) | approved | §4.9 |
+| T41 | Alerts app: board weather chip per site, event detail weather line (status + context pass-through, no new proxy) | – | [T39](specs/T39-weather.md) | done | §4.9. node 78 passed, alerts pytest passed (1 skip); fake data only, real check after T40 |
 
 ## 6. Repo map
 - [CLAUDE.md](CLAUDE.md): project context, Contract, current state, task board.
