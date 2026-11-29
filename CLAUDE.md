@@ -29,7 +29,9 @@ On top of it, build a **watchlist-alerts app** that uses only the layer's public
   - New `seclayer.weather`: METAR (NOAA AWC) at airfields, Open-Meteo current at ports, ERA5 backfill for past events. `python -m seclayer.weather fetch|backfill|stats`; live thread every 10 min (`--no-weather`). Real fetch: 7 METAR + 8 Open-Meteo; EKCH marginal (ceiling 1400 ft).
   - Exposure: REST `/v1/weather`, context `weather`, status site `weather` + `weather` feed, MCP `get_weather`, explain "Weather at event time", A2A `get_weather` + `weather at EKCH`. Board weather chip + event-detail line.
   - PITCH.md §14: archived METARs (Iowa Mesonet) show weather benign at onset of all 9 closures, benign throughout in 7 of 9 (EDDM 2 Oct fog later; EYVI 30 Oct low ceiling, our miss).
-  - Not verified: UI against the real layer in a browser; non-null event context on real data; ERA5 backfill on real backtest events (none in `data/events` here).
+  - Orchestrator e2e 14:02 (live runner on real `data/` + alerts app, headless system Chrome via CDP): weather thread 30 records (METAR + Open-Meteo); `/v1/weather?airfield=EKCH&at=now` → METAR 12:50Z marginal; alerts overview carries weather for 15/15 sites; board draws 15 weather chips, `weather: ok` feed, 0 JS errors. Screenshot in session scratchpad `e2e-wx/board.png`.
+  - Not verified: non-null event context on real data (stored events are > 3 h before the first weather record; the FIHEL demo replay was deduped by the visit guard); ERA5 backfill on real backtest events (none in `data/events` here).
+  - Note: the §4.9 rule can say `benign` while METAR says MVFR (ceiling 1500–3000 ft); both are shown on the chip.
   - Suite: 1793 passed, 5 skipped; alerts JS 78.
 - **29 Nov, 11:20** (IRIS², T38; user ask "add IRIS² to the project", option B):
   - LifeGuard landing: "IRIS² link" chip (default off) draws a labelled simulated EU secure-satellite link (aircraft → satellite → winning hospital and airport) and a "Delivery" card (cockpit EFB, airline ops, hospital pre-alert with ETA, ambulance/air ambulance). Ranking unchanged. "Secure delivery" box in How it works, limits bullet.
