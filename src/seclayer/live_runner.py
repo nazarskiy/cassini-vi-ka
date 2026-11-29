@@ -476,6 +476,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--demo-replay-vessel", nargs="?", const="FIHEL", metavar="LOCODE",
                         help="demo only: emit a SYNTHETIC watchlist_vessel event at this port (default FIHEL)")
     parser.add_argument("--no-ais", action="store_true", help="do not run the AIS ingest + vessel detection thread")
+    parser.add_argument("--no-hazards", action="store_true", help="do not run the 15-min hazard zones (EFFIS/GDACS/CEMS) fetch thread")
     parser.add_argument("--vessel-lookback-h", type=_positive_float, default=6.0)
     return parser
 
@@ -508,6 +509,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     extensions.append(live_runner_extension(runner))
     from seclayer.facilities.ring_fetch import ring_fetch_extension
     extensions.append(ring_fetch_extension(settings))  # T28b; off with SECLAYER_FACILITIES_RING_FETCH=0
+    if not args.no_hazards:
+        from seclayer.hazards.runner import hazards_extension
+        extensions.append(hazards_extension(settings))  # T35b; 15-min fetch thread, off with --no-hazards
     app = create_app(settings, extensions=extensions, site_registry=registry)
     uvicorn.run(app, host=settings.host, port=settings.port, log_level=settings.log_level.lower())
     return 0

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 import threading
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Literal
 
 import polars as pl
@@ -31,11 +33,12 @@ STATUS_TTL_S = 10.0
 _AIRCRAFT_WINDOW = timedelta(seconds=120)
 _AIS_STALE = timedelta(minutes=5)
 _AISSTREAM_STALE = timedelta(minutes=5)
+_HAZARDS_STALE = timedelta(minutes=45)
 
 
 class FeedOut(BaseModel):
     name: str
-    domain: Literal["air", "maritime"]
+    domain: Literal["air", "maritime", "hazard"]
     last_ok_at: UtcDatetime | None
     last_error: str | None
 
@@ -113,6 +116,38 @@ def _aisstream_feed(data_dir, runner, now: datetime) -> FeedOut | None:
     return FeedOut(name="aisstream", domain="maritime", last_ok_at=st.last_ok_at, last_error=st.last_error)
 
 
+def _hazards_feed(data_dir, state, now: datetime) -> FeedOut | None:
+    """Feed row from data/hazards_meta.json; never raises. None when there is no meta and no runner."""
+    runner = getattr(state, "hazards_runner", None)
+    meta: dict = {}
+    try:
+        data = json.loads((Path(data_dir) / "hazards_meta.json").read_text("utf-8"))
+        meta = data if isinstance(data, dict) else {}
+    except Exception:  # noqa: BLE001
+        meta = {}
+    sources = meta.get("sources") if isinstance(meta.get("sources"), dict) else {}
+    if not meta:
+        if runner is None:
+            return None
+        return FeedOut(name="hazards", domain="hazard", last_ok_at=None, last_error="no status yet")
+
+    def parse(ts) -> datetime | None:
+        try:
+            return datetime.fromisoformat(str(ts).replace("Z", "+00:00")).astimezone(UTC)
+        except ValueError:
+            return None
+
+    oks = [t for t in (parse(s.get("last_ok_at")) for s in sources.values() if isinstance(s, dict)) if t]
+    errors = [f"{n}: {s.get('error') or 'failed'}" for n, s in sources.items()
+              if isinstance(s, dict) and s.get("status") == "failed"]
+    last_error = "; ".join(errors) or None
+    fetched = parse(meta.get("fetched_at"))
+    alive = bool(getattr(runner, "alive", False)) if runner is not None else False
+    if (fetched is None or now - fetched > _HAZARDS_STALE) and not alive:
+        last_error = "hazards fetch not running"
+    return FeedOut(name="hazards", domain="hazard", last_ok_at=max(oks) if oks else None, last_error=last_error)
+
+
 def _aircraft_counts(data_dir, airfields, now: datetime) -> dict[str, int | None]:
     if not airfields:
         return {}
@@ -182,6 +217,9 @@ def build_status(state, now: datetime | None = None) -> StatusOut:
     aisstream_feed = _aisstream_feed(data_dir, runner, now)
     if aisstream_feed is not None:
         feeds.append(aisstream_feed)
+    hazards_feed = _hazards_feed(data_dir, state, now)
+    if hazards_feed is not None:
+        feeds.append(hazards_feed)
 
     polls: dict = {}
     poll_fn = getattr(runner, "airfield_poll_status", None)

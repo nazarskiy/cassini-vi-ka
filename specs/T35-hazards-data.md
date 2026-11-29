@@ -311,3 +311,12 @@ T35a (29 Nov, implementer):
 - `simplify_geometry`: rings already within `max_vertices` are only rounded and de-duplicated (Douglas-Peucker runs only when a ring is over the cap); `max_vertices` is per ring and clamped to >= 4.
 - `testing.py` adds `square_polygon(lon, lat, half_deg=0.05)` and `FARO`; `make_hazard(geometry=None)` derives `point` from `point` or Faro.
 - Rows in the Parquet with null required columns, an unknown kind or an unknown source name are skipped on load.
+
+T35b (29 Nov, implementer):
+- `GeomCache` lives in `gdacs.py` (`cems.py` imports it); the shared helper `tests/hazards/fakes.py` (fake transport + fixture loaders) was added, not in the file list.
+- `parse_gdacs_list` gained an optional `bbox=None` keyword (the fetcher filters by the list point). The geometry cap `max_geometries` counts network requests only; cache hits are free and always applied.
+- `build_record(point=None)` means the centroid of the geometry (EFFIS); GDACS and CEMS pass the list point so it stays the source centroid when a footprint or extent is attached.
+- `run_fetch` reports disabled (not requested) sources as `SourceResult(status="disabled")` and carries their previous meta entry over; they are not in the meta of a fresh data dir. When every requested source failed but a Parquet exists, it is rewritten (retention still applies). `main` passes a module-level `_now` (patchable) to `run_fetch`, so CLI tests pin the clock. `python -m seclayer.hazards stats` prints `{meta, coverage}` as JSON. The CLI silences the `httpx` INFO logger.
+- `HazardsRunner.alive` (property) is what `_hazards_feed` uses for "thread dead"; the extension starts the thread in the lifespan hook (not at app creation) and reads `SECLAYER_HAZARDS_INTERVAL_S` (min 1 s).
+- Fixtures: `gdacs_list_p1.json` has 5 real items (FL Croatia, Slovenia, Italy, Ireland; WF Australia). WF Serbia (Orange) and WF Spain (Red) are SYNTHETIC, derived from the real Australia item, because GDACS had no WF in Europe on 29 Nov. The EFFIS feature without FIREDATE is a real feature with FIREDATE nulled. Geometries are decimated to <= 36 vertices; each fixture < 10 KB.
+- Real run 29 Nov (`python -m seclayer.hazards fetch`, 33 s, GDACS 31 s because of ~12 list pages): 346 records = EFFIS 325, GDACS 14 (all flood), CEMS-RM 7; status recent 329 / past 13 / active 4.
