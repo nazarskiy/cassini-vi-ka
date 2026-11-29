@@ -315,3 +315,26 @@ Read this honestly: the zone in the end-to-end run was chosen by us after the 12
 **Why not just Inmarsat or Iridium?** Those work today and an airliner can use them for this message; we would use them first. IRIS² is the roadmap option for a European, governmental-grade, resilient link. The product value (the ranked answer) does not depend on which link carries it.
 **What would integration take?** A delivery adapter behind the existing webhook and A2A push: the layer already sends signed, at-least-once pushes; an IRIS² (or satcom, or ACARS) gateway would be one more subscriber. No claim of partnership; it needs access to a service that does not exist yet.
 **Does the chip change the recommendation?** No. The ranking is identical with it on or off.
+
+## 14. Weather: was it just fog? (new, 29 Nov)
+
+### 14.1 Story
+- The first question about any airport disruption is "wasn't that just the weather?". The layer now answers it on every event: `/v1/events/{id}/context` carries `weather`, and `explain_event` (MCP and A2A) has a "Weather at event time" section with a fixed benign / marginal / severe rule (CLAUDE.md §4.9).
+- Live: METAR (NOAA Aviation Weather Center) at monitored airfields and Open-Meteo at ports, refreshed every 10 min. Past events: ERA5 reanalysis (Copernicus Climate Change Service, via Open-Meteo). The board shows a weather chip per site.
+
+### 14.2 Backtest check (archived METARs, `docs/pitch/results/weather/closures_metar.md`)
+- **Weather was benign at the onset of 8 of the 8 closures checked** (EKCH, EDDM ×2, EYVI ×3, EBBR, EBLG).
+- **Benign for the whole closure in 6 of 8** (EKCH 22 Sep: 9999, 6–9 kt; EBBR 4 Nov: CAVOK, ≤ 16 kt; EDDM 3 Oct, EYVI 4 and 25 Oct, EBLG 4 Nov: CAVOK or 9999).
+- Two exceptions, shown and not hidden:
+  - **EDDM 2 Oct:** CAVOK at onset; fog patches from 20:50 UTC and fog at 900 m visibility by 22:50. Weather may have prolonged the closure; it did not start it.
+  - **EYVI 30 Oct (our one miss):** low cloud (ceiling 500–700 ft) with light rain, so marginal. Low cloud plausibly hid the balloons and kept traffic patterns odd.
+- Both backtest hits (EKCH, EBBR) had benign weather. A traffic collapse there is not a weather signature.
+
+### 14.3 Honest limits
+- These archive METARs come from the Iowa Environmental Mesonet. The shipped backfill uses ERA5, which has no visibility, so it cannot rule out fog for past events.
+- METAR is hourly and only covers airports with a station. Open-Meteo current values come from a model, not a measurement.
+- The rule is a fixed heuristic, not an aviation weather briefing. Weather does not change event score or confidence. It is context for the analyst.
+
+### 14.4 Q&A
+**Do you suppress events in bad weather?** No. The weather is shown next to the event, and the analyst decides. Folding weather into confidence is the next step. It needs its own backtest first.
+**Why not use Copernicus for live weather?** ERA5 arrives days late. For live conditions, METAR is the aviation standard. Copernicus ERA5 covers the history.
