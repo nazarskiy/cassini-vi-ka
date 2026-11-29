@@ -390,6 +390,11 @@ document.getElementById('replay').addEventListener('click',()=>{
   const step=now=>{const f=Math.min(1,(now-t0)/dur);st.t=.15+.85*f;draw();document.getElementById('clock').textContent='21:'+String(30+Math.round(11*f)).padStart(2,'0')+'Z';if(f<1)raf=requestAnimationFrame(step);else badge.style.visibility='visible'};
   raf=requestAnimationFrame(step);
 });
+window.addEventListener('message',event=>{
+  if(!document.documentElement.classList.contains('embedded')||event.source!==parent||event.data?.type!=='lifeguard-play')return;
+  if(location.protocol!=='file:'&&event.origin!==location.origin)return;
+  document.getElementById('replay').click();
+});
 window.LG={st,evaluate,HAZ};
 draw();
 if(document.documentElement.classList.contains('embedded')){
