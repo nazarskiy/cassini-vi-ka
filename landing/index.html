@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LifeGuard</title>
+<script>if(new URLSearchParams(location.search).has('embed'))document.documentElement.classList.add('embedded')</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
@@ -99,6 +100,9 @@ footer .wrap{display:flex;gap:20px;flex-wrap:wrap;justify-content:space-between;
 @media(max-width:720px){.hero .top{grid-template-columns:minmax(0,1fr)}.ctas{justify-content:flex-start}.three,.stats{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){.ipad{padding:8px;border-radius:20px}.screen{border-radius:14px}.fig{height:360px}nav .links{display:none}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.embedded body{background:#08131d}
+.embedded nav,.embedded .hero .top,.embedded .hero>.wrap>.note,.embedded #problem,.embedded #how,.embedded #users,.embedded #limits,.embedded footer{display:none!important}
+.embedded .hero{padding:0}.embedded .hero .wrap{max-width:none}.embedded .ipad{margin:0;box-shadow:none;border-radius:16px;padding:8px}.embedded .screen{border-radius:11px}
 </style>
 </head>
 <body>
@@ -388,6 +392,12 @@ document.getElementById('replay').addEventListener('click',()=>{
 });
 window.LG={st,evaluate,HAZ};
 draw();
+if(document.documentElement.classList.contains('embedded')){
+  const reportHeight=()=>parent.postMessage({type:'lifeguard-embed-height',height:document.body.scrollHeight},'*');
+  new ResizeObserver(reportHeight).observe(document.body);
+  window.addEventListener('load',reportHeight);
+  reportHeight();
+}
 }
 </script>
 </body>
