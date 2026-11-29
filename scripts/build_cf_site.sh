@@ -9,6 +9,7 @@ rm -rf "$OUT"
 mkdir -p "$OUT/presentation" "$OUT/vendor"
 
 cp "$ROOT/landing/index.html" "$OUT/index.html"
+cp "$ROOT/landing/favicon.svg" "$ROOT/landing/favicon.ico" "$ROOT/landing/apple-touch-icon.png" "$OUT/"
 cp -R "$ROOT/landing/flight" "$OUT/flight"
 cp -R "$ROOT/landing/vendor/gsap" "$OUT/vendor/gsap"
 # real file, not the landing/presentation symlink
