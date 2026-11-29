@@ -258,6 +258,43 @@ Business ask: the board draws the real aircraft and ships behind each site's cou
   - Limit: AISStream coverage is community-receiver based and has gaps offshore.
 - **Limits:** positions are only as fresh as the last poll (about 60 s); aircraft are only seen inside the polled radius of monitored airfields; there is no track history in this API.
 
+### 4.8 Hazard zones from Copernicus and satellite services (approved 29 Nov)
+Business ask: fetch potentially dangerous areas (fires, floods) derived from space data, attach them to events, sites and facilities, and show them on the board and on LifeGuard. Additive: the event schema is unchanged; hazard context is computed on read.
+- **Sources** (public, no key; each fetcher fails soft, a failing source never blocks the others):
+  - EFFIS (Copernicus EMS, European Forest Fire Information System) WFS `https://maps.effis.emergency.copernicus.eu/effis`: near-real-time burnt-area polygons (`effis.nrt.ba.poly`, MODIS/VIIRS derived) and recent active-fire layers where the WFS offers them.
+  - GDACS (EC JRC / UN) events API: current wildfire (`WF`) and flood (`FL`) alerts with footprint geometry where available, else a point.
+  - Copernicus EMS Rapid Mapping: activation polygons when an activation is known (best effort; optional).
+- **Hazard record:**
+```jsonc
+{
+  "id": "effis-ba-123456",                 // URL-safe, source prefix + source id
+  "kind": "wildfire | burnt_area | flood | other",
+  "status": "active | recent | past",
+  "name": "…",                              // e.g. GDACS event name or EFFIS place
+  "geometry": {…},                          // GeoJSON Polygon/MultiPolygon/Point, WGS84
+  "point": [lon, lat], "h3": "…",           // centroid, res 7
+  "bbox": [minLon, minLat, maxLon, maxLat],
+  "country": "PT",                          // ISO 3166-1 alpha-2 or null
+  "severity": "low | medium | high | null", // GDACS alert level green/orange/red; EFFIS by area
+  "area_ha": 1234.5,                        // null if unknown
+  "observed_at": "…Z", "updated_at": "…Z",
+  "source": {"name": "EFFIS | GDACS | CEMS-RM", "license": "…", "url": "…", "retrieved_at": "…Z"}
+}
+```
+- **Storage and ingest:** `data/hazards.parquet` plus `data/hazards_meta.json`, written only by the layer process. `python -m seclayer.hazards fetch` runs once; the live runner runs a hazards thread every 15 min (`--no-hazards` disables it). Europe bbox by default. The layer never calls the sources on a request path; it reads the file and reloads it when it changes. A `hazards` feed appears in `/v1/status` (feed `domain` gains the value `hazard`). `since` filters on the hazard's latest activity time. Sources verified 29 Nov: EFFIS WFS has no usable live active-fire layer and `effis.nrt.ba.poly` has no attributes, so EFFIS uses `modis.ba.poly.month` (last 30 days of burnt areas); GDACS list gives points, footprints via its geometry endpoint; CEMS-RM gives the activation area of interest, not the damage footprint.
+- **REST** (under `X-API-Key`):
+  | Method | Path | Returns |
+  |---|---|---|
+  | GET | `/v1/hazards?kind[]&status[]&country&bbox&near=lon,lat&radius_km&since&limit&cursor` | `{items, next_cursor}`. `radius_km` ≤ 500 (default 50, used with `near`); `limit` ≤ 500 (default 100). With `near`, items sorted by distance (to the geometry, 0 if inside) and carry `distance_km`. Items omit `geometry` unless `geometry=true`. |
+  | GET | `/v1/hazards/{id}` | Hazard with geometry (404 if unknown) |
+  | GET | `/v1/hazards/geojson?<same filter>` | GeoJSON FeatureCollection (for maps) |
+  | GET | `/v1/events/{id}/context` | gains `hazards`: hazards within 50 km of the event point, each with `distance_km` |
+- **MCP** (read-only): `find_hazards(kind, near | airfield | port | event_id, radius_km, status, limit ≤ 50)`. `explain_event` gains a "Nearby hazards" section.
+- **A2A:** skill `find_hazards`; text parser adds `hazards near LPFR`, `fires near FIHEL`, `floods near EKCH`.
+- **Alerts app:** the board gains a toggleable "Hazards" layer (polygons coloured by kind and severity, popup with source and observed time); the event detail lists nearby hazards.
+- **LifeGuard landing:** the mocked diversion demo gains a "Hazards" source chip. A hazard zone (from a real snapshot when one exists near the scenario, otherwise a clearly labelled scenario hazard) is drawn on the map, and an airport, hospital or route leg inside it is marked degraded and penalised in the ranking.
+- **Limits:** burnt areas show what has already burned, not what is burning; satellite fire detection lags hours; GDACS footprints are approximate; late-November fire activity in Europe is low, so the live layer may be near-empty; this is not an official warning service.
+
 ## 5. Plan and task board
 Approved 28 Nov.
 
@@ -305,6 +342,11 @@ Approved 28 Nov.
 | T32 | Alerts board "Flights" + "Ships" layers via same-origin proxy | T31 | [T32](specs/T32-live-positions-board.md) | done | §4.7 |
 | T33 | AISStream.io ingest (websocket, PT port boxes) → shared vessel Parquet; PT ports in catalog; `aisstream` feed in status | – | [T33](specs/T33-aisstream-ingest.md) | done | §4.7 |
 | T34 | LifeGuard landing page with mocked diversion demo (`landing/index.html`) | – | – | done | User pivot 28 Nov: pitch landing + mock EFB demo (heart attack, LPPT vs LPFR, hospital capability, HEMS range, airport holding). Orchestrator-written (pitch asset, not layer code; no spec round, user time pressure). Headless check desktop + 400 px: 0 JS errors, no overflow |
+| T35a | Hazards store side: model, geometry (pure Python), `HazardStore` (order, keyset cursor, coverage), testing helpers | – | [T35](specs/T35-hazards-data.md) | in progress | §4.8; spec approved (reviewer round 1 + orchestrator round 2) |
+| T35b | Hazards fetch side: EFFIS `modis.ba.poly.month` + GDACS + CEMS-RM fetchers, normaliser, `python -m seclayer.hazards fetch`, live-runner thread `--no-hazards`, `hazards` status feed | T35a | [T35](specs/T35-hazards-data.md) | approved | §4.8 |
+| T36 | Hazards exposure: REST `/v1/hazards*`, context `hazards`, MCP `find_hazards`, explain "Nearby hazards", A2A skill + text | T35 | [T36](specs/T36-hazards-api.md) | spec | §4.8 |
+| T37a | LifeGuard landing hazard chip (default off), scenario Monchique wildfire zone, degraded ranking | – | [T37](specs/T37-hazards-ui.md) | done | §4.8; spec approved after 2 rounds. 4 tests; headless (system Chrome) 1280 + 400 px: 0 JS errors, no overflow. STEMI t=1: chip off LPFR 65 vs LPPT 71; on LPFR 75 → LPPT |
+| T37b | Alerts board "Hazards" layer + event detail "Nearby hazards" via proxy | T36 | [T37](specs/T37-hazards-ui.md) | in progress | §4.8; coded against T36 spec with a fake layer |
 
 ## 6. Repo map
 - [CLAUDE.md](CLAUDE.md): project context, Contract, current state, task board.
