@@ -122,7 +122,7 @@ footer .wrap{display:flex;gap:20px;flex-wrap:wrap;justify-content:space-between;
 
   <div class="ipad" id="demo" aria-label="LifeGuard on the electronic flight bag, mock demo">
     <div class="screen">
-      <div class="sbar"><b>LifeGuard</b><span>LGD214 · A321neo · FL350 → descending</span><span id="clock">21:42Z</span><span class="alert" id="alertBadge">Medical: seat 23C</span></div>
+      <div class="sbar"><b>LifeGuard</b><span>LGD214 · A321neo · FL350 → descending</span><span id="clock">21:42Z</span><span id="flightStatus" role="status">Ready to replay</span><span class="alert" id="alertBadge">Medical: seat 23C</span></div>
       <div class="efb">
         <div class="fig" id="mapBox"><svg id="map" role="img" aria-label="Chart of the Portuguese coast with the flight, diversion airports, hospitals and air-ambulance ranges"></svg></div>
         <div class="side">
@@ -335,6 +335,7 @@ function renderIris(win){
   document.getElementById('irisList').innerHTML=rows.map(([t,d])=>`<li><b>${esc(t)}</b>${esc(d)} · <span>delivered · end-to-end encrypted</span></li>`).join('')+(win?'':'<li class="none">No receiving hospital selected yet</li>');
 }
 const svg=document.getElementById('map');
+let replayRoute=null,replayProgress=1,replayAirport=null;
 function draw(){
   const {R,win}=renderOpts();
   renderIris(win);
@@ -342,7 +343,7 @@ function draw(){
   const lon0=-13.4,lon1=-6.4,lat0=35.9,lat1=40.6,c=Math.cos(38.4*Math.PI/180);
   const s=Math.min(W/((lon1-lon0)*c),H/(lat1-lat0)),ox=(W-(lon1-lon0)*c*s)/2,oy=(H-(lat1-lat0)*s)/2;
   const X=lon=>ox+(lon-lon0)*c*s,Y=lat=>oy+(lat1-lat)*s,pt=p=>`${X(p[1]).toFixed(1)},${Y(p[0]).toFixed(1)}`,rpx=k=>k/111.2*s;
-  const P=plane(),narrow=W<520;
+  const P=replayRoute?along(replayRoute,replayProgress):plane(),narrow=W<520;
   let o=`<rect width="${W}" height="${H}" fill="#0f2a3f"/>`;
   for(let g=Math.ceil(lat0);g<=Math.floor(lat1);g++)o+=`<line x1="0" x2="${W}" y1="${Y(g)}" y2="${Y(g)}" stroke="#1b3a52" stroke-width="1"/><text x="6" y="${Y(g)-4}" fill="#5f7e94" font-size="12">${g}°N</text>`;
   o+=`<polygon points="${COAST.map(pt).join(' ')}" fill="#1c2b33" stroke="#3d5566" stroke-width="1.2"/>`;
@@ -371,7 +372,9 @@ function draw(){
   if(win&&win.hz.appr){const q=win.route.find(v=>HAZ.some(z=>hazDist(v,z)<=HAZ_RULES.buffer));if(q)o+=`<g transform="translate(${X(q[1])},${Y(q[0])})"><path d="M-7,-7L7,7M7,-7L-7,7" stroke="#fff" stroke-width="5.4" stroke-linecap="round"/><path d="M-7,-7L7,7M7,-7L-7,7" stroke="#ff7a45" stroke-width="2.6" stroke-linecap="round"/></g>`}
   for(const h of HOSP){const good=h.caps.includes(st.cond),hx=X(h.lon),hy=Y(h.lat),k=narrow?.7:1,x=h.at?X(h.at[1]):hx,y=h.at?Y(h.at[0]):hy;o+=`<g transform="translate(${x},${y}) scale(${k})" opacity="${good||!st.caps?1:.45}"><rect x="-12" y="-12" width="24" height="24" rx="5" fill="${good?'#e4edf3':'#4b5f6e'}" stroke="${st.haz&&HAZ.some(z=>hazDist([h.lat,h.lon],z)<=HAZ_RULES.site)?'#ff7a45':'#0b1620'}" stroke-width="2"/><path d="M0,-7.5V7.5M-7.5,0H7.5" stroke="${good?'#c0187a':'#1c2b33'}" stroke-width="3.8"/>${h.heli&&st.hems?'<g transform="translate(13,-13)"><circle r="8.5" fill="#5aa2e6" stroke="#0b1620" stroke-width="2"/><text y="4" text-anchor="middle" fill="#0b1620" font-size="11" font-weight="700">H</text></g>':''}</g>`}
   for(const r of R){const a=r.a,x=X(a.lon),y=Y(a.lat),best=win&&r===win;if(r.hz.air)o+=`<circle cx="${x}" cy="${y}" r="15" fill="none" stroke="#ff7a45" stroke-width="2" stroke-dasharray="3 3"/>`;o+=`<circle cx="${x}" cy="${y}" r="9" fill="#0b1620" stroke="${best?'#ff5cb4':'#e4edf3'}" stroke-width="2.4"/><rect x="${x-6}" y="${y-1.5}" width="12" height="3" fill="${best?'#ff5cb4':'#e4edf3'}" transform="rotate(-35 ${x} ${y})"/><text x="${x+14}" y="${y+5}" fill="#e4edf3" font-size="14" font-weight="600" paint-order="stroke" stroke="#0f2a3f" stroke-width="4">${a.id}${narrow?'':' '+a.name}${r.hz.air?' ⚠':''}</text>`}
-  const hd=Math.atan2(X(PLAN[1][1])-X(P[1]),-(Y(PLAN[1][0])-Y(P[0])))*180/Math.PI;
+  const next=replayRoute?along(replayRoute,Math.min(1,replayProgress+.002)):PLAN[1];
+  const prev=replayRoute&&replayProgress>=1?along(replayRoute,.998):P;
+  const hd=bearing(prev,next);
   o+=`<g transform="translate(${X(P[1])},${Y(P[0])}) rotate(${hd.toFixed(1)})"><path d="M0,-13 L2.4,-4 L12,2 L12,4.5 L2.4,1.5 L2,9 L5,11.5 L5,13 L0,11.5 L-5,13 L-5,11.5 L-2,9 L-2.4,1.5 L-12,4.5 L-12,2 L-2.4,-4 Z" fill="#fff"/></g>`;
   o+=`<text x="${X(P[1])-14}" y="${Y(P[0])+30}" fill="#fff" font-size="13" text-anchor="end" paint-order="stroke" stroke="#0f2a3f" stroke-width="4">LGD214</text>`;
   if(!narrow&&st.hems)o+=`<text x="${W-10}" y="${H-12}" fill="#9fb3c2" font-size="12" text-anchor="end">H: hospital with air ambulance · dashed ring: its range · ✕ route enters range</text>`;
@@ -379,15 +382,25 @@ function draw(){
   document.getElementById('hazSrc').hidden=!st.haz;document.getElementById('hazLeg').hidden=!st.haz;
 }
 const ro=new ResizeObserver(draw);ro.observe(svg);
-document.getElementById('cond').addEventListener('change',e=>{st.cond=e.target.value;draw()});
-document.querySelectorAll('.chip').forEach(b=>b.addEventListener('click',()=>{const k=b.dataset.src;st[k]=!st[k];b.setAttribute('aria-pressed',String(st[k]));draw()}));
+function resetReplay(){cancelAnimationFrame(raf);replayRoute=null;replayProgress=1;replayAirport=null;document.getElementById('clock').textContent='21:42Z';document.getElementById('alertBadge').style.visibility='visible';document.getElementById('flightStatus').textContent='Ready to replay';draw()}
+document.getElementById('cond').addEventListener('change',e=>{st.cond=e.target.value;resetReplay()});
+document.querySelectorAll('.chip').forEach(b=>b.addEventListener('click',()=>{const k=b.dataset.src;st[k]=!st[k];b.setAttribute('aria-pressed',String(st[k]));resetReplay()}));
 const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
 let raf=0;
 document.getElementById('replay').addEventListener('click',()=>{
   document.getElementById('demo').scrollIntoView({behavior:reduce?'auto':'smooth',block:'start'});
-  if(reduce){st.t=1;draw();return}
-  cancelAnimationFrame(raf);const t0=performance.now(),dur=6000,badge=document.getElementById('alertBadge');badge.style.visibility='hidden';
-  const step=now=>{const f=Math.min(1,(now-t0)/dur);st.t=.15+.85*f;draw();document.getElementById('clock').textContent='21:'+String(30+Math.round(11*f)).padStart(2,'0')+'Z';if(f<1)raf=requestAnimationFrame(step);else badge.style.visibility='visible'};
+  cancelAnimationFrame(raf);
+  st.t=1;
+  const {win}=renderOpts();
+  replayAirport=win?.a.id||null;
+  replayRoute=win?[...TRACK.slice(1),...win.route.slice(1)]:TRACK.slice(1);
+  replayProgress=0;
+  const status=document.getElementById('flightStatus'),badge=document.getElementById('alertBadge');
+  badge.style.visibility='visible';
+  if(reduce){replayProgress=1;status.textContent=replayAirport?`Landed at ${replayAirport}`:'Replay complete';draw();return}
+  const t0=performance.now(),dur=6000;badge.style.visibility='hidden';
+  status.textContent=replayAirport?`Flying to ${replayAirport}`:'Flight replay';
+  const step=now=>{const f=Math.min(1,(now-t0)/dur);replayProgress=f;draw();document.getElementById('clock').textContent='21:'+String(42+Math.round(6*f)).padStart(2,'0')+'Z';if(f<1)raf=requestAnimationFrame(step);else{badge.style.visibility='visible';status.textContent=replayAirport?`Landed at ${replayAirport}`:'Replay complete'}};
   raf=requestAnimationFrame(step);
 });
 window.addEventListener('message',event=>{
