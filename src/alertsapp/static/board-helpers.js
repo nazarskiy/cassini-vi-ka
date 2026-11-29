@@ -505,6 +505,133 @@
     return layer === 'air';
   }
 
+  // ---- Hazards layer (T37b) -----------------------------------------------------------------
+  var HAZARD_REFRESH_MS = 300000, HAZARD_LIMIT = 500;
+  var HAZARD_KINDS = ['wildfire', 'burnt_area', 'flood', 'other'];
+  var HAZARD_ATTRIBUTION = 'Hazards: EFFIS (Copernicus EMS) · GDACS (EC JRC / UN)';
+  var HAZARD_META = {
+    wildfire: { label: 'Wildfire', color: '#d9480f' },
+    burnt_area: { label: 'Burnt area', color: '#6b3e26' },
+    flood: { label: 'Flood', color: '#1c7ed6' },
+    other: { label: 'Other hazard', color: '#7950f2' }
+  };
+  var HAZARD_STATUS_RANK = { active: 0, recent: 1, past: 2 };
+  var SEVERITY_RANK = { high: 0, medium: 1, low: 2 };
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  function hazardsQuery() { return '/api/hazards/geojson?status=active&status=recent&limit=' + HAZARD_LIMIT; }
+  function hazardKindMeta(kind) { return HAZARD_META[kind] || HAZARD_META.other; }
+  function hazardKindKey(kind) { return HAZARD_META.hasOwnProperty(kind) ? kind : 'other'; }
+  function hazardStyle(props) {
+    var p = isObj(props) ? props : {}, color = hazardKindMeta(p.kind).color;
+    var sev = p.severity === 'high' ? [3, 0.45] : p.severity === 'medium' ? [2, 0.30] : [1.5, 0.20];
+    var past = p.status === 'past';
+    return { color: color, weight: sev[0], fillColor: color, fillOpacity: past ? sev[1] / 2 : sev[1], dashArray: past ? '4 4' : null };
+  }
+  function hazardPointRadius(props) {
+    var s = isObj(props) ? props.severity : null;
+    return s === 'high' ? 10 : s === 'medium' ? 8 : 6;
+  }
+  function validPos(p) {
+    return Array.isArray(p) && p.length >= 2 && isNum(p[0]) && isNum(p[1]) && p[0] >= -180 && p[0] <= 180 && p[1] >= -90 && p[1] <= 90;
+  }
+  function validRing(r) { return Array.isArray(r) && r.length >= 3 && r.every(validPos); }
+  function validPolygon(rings) { return Array.isArray(rings) && rings.length > 0 && rings.every(validRing); }
+  function validGeometry(g) {
+    if (!isObj(g)) return false;
+    if (g.type === 'Point') return validPos(g.coordinates);
+    if (g.type === 'Polygon') return validPolygon(g.coordinates);
+    if (g.type === 'MultiPolygon') return Array.isArray(g.coordinates) && g.coordinates.length > 0 && g.coordinates.every(validPolygon);
+    return false;
+  }
+  function mergeHazards(fc) {
+    if (!isObj(fc) || fc.type !== 'FeatureCollection' || !Array.isArray(fc.features)) return [];
+    var byId = new Map();
+    fc.features.forEach(function (f) {
+      if (!isObj(f)) return;
+      var props = isObj(f.properties) ? f.properties : {};
+      var id = str(props.id) || str(f.id);
+      if (!id) return;
+      var geom = f.geometry;
+      if (geom === null || geom === undefined) {
+        if (!validPos(props.point)) return;
+        geom = { type: 'Point', coordinates: [props.point[0], props.point[1]] };
+      } else if (!validGeometry(geom)) return;
+      byId.set(id, { type: 'Feature', id: id, geometry: geom, properties: Object.assign({}, props, { id: id }) });
+    });
+    return Array.from(byId.values()).slice(0, HAZARD_LIMIT);
+  }
+  function countHazardsByKind(features) {
+    var out = { wildfire: 0, burnt_area: 0, flood: 0, other: 0 };
+    (Array.isArray(features) ? features : []).forEach(function (f) {
+      var props = isObj(f) ? (isObj(f.properties) ? f.properties : f) : {};
+      out[hazardKindKey(props.kind)]++;
+    });
+    return out;
+  }
+  function formatArea(ha) {
+    if (!isNum(ha) || ha < 0) return '-';
+    return ha < 100 ? fmtNum(ha, 1) + ' ha' : groupInt(ha) + ' ha';
+  }
+  function formatHazardDistance(km) {
+    if (!isNum(km) || km < 0) return '-';
+    if (km === 0) return 'inside the zone';
+    if (km < 0.05) return '<0.1 km';
+    return km < 10 ? fmtNum(km, 1) + ' km' : Math.round(km) + ' km';
+  }
+  function hazardSafeUrl(url) { return safeUrl(url); }
+  function utcStamp(iso) {
+    var t = typeof iso === 'string' ? Date.parse(iso) : NaN;
+    if (isNaN(t)) return '';
+    var d = new Date(t);
+    return d.getUTCDate() + ' ' + MONTHS[d.getUTCMonth()] + ' ' + ('0' + d.getUTCHours()).slice(-2) + ':' + ('0' + d.getUTCMinutes()).slice(-2) + ' UTC';
+  }
+  function stampWithAge(iso, nowMs) {
+    var s = utcStamp(iso);
+    if (!s) return null;
+    var age = ageLabel(iso, nowMs);
+    return age ? s + ' (' + age + ')' : s;
+  }
+  function hazardPopupModel(props, nowMs) {
+    var p = isObj(props) ? props : {}, meta = hazardKindMeta(p.kind), rows = [];
+    var src = isObj(p.source) ? p.source : {};
+    addRow(rows, 'Country', str(p.country));
+    addRow(rows, 'Severity', humanize(p.severity));
+    addRow(rows, 'Area', formatArea(p.area_ha));
+    addRow(rows, 'Observed', stampWithAge(p.observed_at, nowMs));
+    addRow(rows, 'Updated', stampWithAge(p.updated_at, nowMs));
+    var status = humanize(p.status);
+    return { title: str(p.name) || meta.label, subtitle: status ? meta.label + ' · ' + status : meta.label, rows: rows,
+      source: str(src.name) || null, license: str(src.license) || null, url: hazardSafeUrl(src.url) };
+  }
+  function rankOf(table, v) { return table.hasOwnProperty(v) ? table[v] : 99; }
+  function sortHazards(list) {
+    if (!Array.isArray(list)) return [];
+    return list.filter(isObj).slice().sort(function (a, b) {
+      var d = rankOf(HAZARD_STATUS_RANK, a.status) - rankOf(HAZARD_STATUS_RANK, b.status);
+      if (d) return d;
+      var da = isNum(a.distance_km) ? a.distance_km : Infinity, db = isNum(b.distance_km) ? b.distance_km : Infinity;
+      if (da !== db) return da < db ? -1 : 1;
+      d = rankOf(SEVERITY_RANK, a.severity) - rankOf(SEVERITY_RANK, b.severity);
+      if (d) return d;
+      var ia = String(a.id === undefined || a.id === null ? '' : a.id), ib = String(b.id === undefined || b.id === null ? '' : b.id);
+      return ia < ib ? -1 : ia > ib ? 1 : 0;
+    });
+  }
+  function hazardsStatusText(s) {
+    s = isObj(s) ? s : {};
+    if (!s.on) return '';
+    if (s.error) return 'Hazards unavailable (' + String(s.error) + ')';
+    if (!isNum(s.count)) return 'Hazards: loading…';
+    if (s.count === 0) return 'No active or recent hazards in Europe';
+    var by = isObj(s.byKind) ? s.byKind : {};
+    var parts = HAZARD_KINDS.filter(function (k) { return isNum(by[k]) && by[k] > 0; })
+      .map(function (k) { return by[k] + ' ' + HAZARD_META[k].label.toLowerCase(); });
+    return 'Hazards: ' + s.count + (parts.length ? ' (' + parts.join(', ') + ')' : '') + (s.truncated ? ' (first ' + HAZARD_LIMIT + ')' : '');
+  }
+  function hazardsShouldRun(s) { return liveShouldRun(s); }
+  function hazardsInitialOn(stored) { return stored === '1'; }
+
   var api = {
     AIRFIELD_ID: AIRFIELD_ID, LOCODE: LOCODE, STATE_COLORS: STATE_COLORS, STATE_LABELS: STATE_LABELS,
     fmtNum: fmtNum, fmtAge: fmtAge, siteState: siteState, formatAirfieldLine: formatAirfieldLine,
@@ -528,7 +655,13 @@
     aircraftRotation: aircraftRotation, shipRotation: shipRotation, formatAlt: formatAlt, formatSpeed: formatSpeed,
     navStatusLabel: navStatusLabel, humanize: humanize, riskLabel: riskLabel, ageLabel: ageLabel,
     aircraftPopupModel: aircraftPopupModel, vesselPopupModel: vesselPopupModel, liveStatusText: liveStatusText,
-    liveRequestGate: liveRequestGate, liveShouldRun: liveShouldRun, liveIsStale: liveIsStale, liveInitialOn: liveInitialOn
+    liveRequestGate: liveRequestGate, liveShouldRun: liveShouldRun, liveIsStale: liveIsStale, liveInitialOn: liveInitialOn,
+    HAZARD_REFRESH_MS: HAZARD_REFRESH_MS, HAZARD_LIMIT: HAZARD_LIMIT, HAZARD_KINDS: HAZARD_KINDS,
+    HAZARD_ATTRIBUTION: HAZARD_ATTRIBUTION, hazardsQuery: hazardsQuery, hazardKindMeta: hazardKindMeta,
+    hazardStyle: hazardStyle, hazardPointRadius: hazardPointRadius, mergeHazards: mergeHazards,
+    countHazardsByKind: countHazardsByKind, formatArea: formatArea, formatHazardDistance: formatHazardDistance,
+    hazardSafeUrl: hazardSafeUrl, hazardPopupModel: hazardPopupModel, sortHazards: sortHazards,
+    hazardsStatusText: hazardsStatusText, hazardsShouldRun: hazardsShouldRun, hazardsInitialOn: hazardsInitialOn
   };
   root.BoardHelpers = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

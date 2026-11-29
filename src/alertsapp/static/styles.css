@@ -30,3 +30,6 @@
 .live-glyph.live-ship{color:#1b8a8a}.live-glyph.live-low{color:#d98a00}.live-glyph.live-ground{color:#8aa0b0;opacity:.7}.live-glyph.live-watch{color:#c4452d}.live-glyph.live-ac.live-neutral{color:#1f6fb2}
 .live-toggle:disabled{opacity:.55;cursor:not-allowed}.live-status{margin-left:6px}.live-status .link-button{font-size:12px}
 .live-popup .live-row{display:flex;gap:8px;font-size:12px;margin-top:2px}.live-popup .live-label{color:var(--muted);min-width:84px}.live-pill-watch{background:#c4452d;color:#fff}
+
+.haz-legend{margin:6px 0}.haz-chip{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);background:#fff;border-radius:14px;padding:2px 9px;font-size:12px}.haz-dot{display:inline-block;width:10px;height:10px;border-radius:50%}
+.haz-popup .subtle{margin:2px 0}.haz-popup a{font-size:12px;display:inline-block;margin-top:4px}.hazards .hazard .pill{font-size:10px}

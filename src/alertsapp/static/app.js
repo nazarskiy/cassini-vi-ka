@@ -65,20 +65,24 @@
     const summary=document.createElement('p');summary.className='summary';summary.textContent=e.summary||'No event summary provided.';detail.append(summary);
     const sec=document.createElement('section');sec.className='detail-section';const eh=document.createElement('h3');eh.textContent='Evidence';sec.append(eh);const evid=Array.isArray(e.evidence)?e.evidence:[];if(!evid.length){const p=document.createElement('p');p.className='subtle';p.textContent='No evidence attached to this alert.';sec.append(p);}else for(const item of evid){const card=document.createElement('div');card.className='evidence-item';const info=document.createElement('div');const nm=document.createElement('div');nm.className='evidence-name';nm.textContent=item.kind||'Evidence';const src=document.createElement('div');src.className='evidence-source';src.textContent=item.source||'Source not specified';info.append(nm,src);const btn=document.createElement('button');btn.className='button';btn.textContent='View';btn.addEventListener('click',()=>viewEvidence(a,item,card));card.append(info,btn);sec.append(card);}detail.append(sec);
     renderResponders(a);
+    renderHazards(a);
   }
   const contextCache = new Map();
+  function contextFor(a) {
+    if (!contextCache.has(a.id)) {
+      const p = api(`/api/alerts/${encodeURIComponent(a.id)}/context`);
+      contextCache.set(a.id, p);
+      p.catch(err => { if (!(err.status === 404 && err.code === 'context_not_found') && contextCache.get(a.id) === p) contextCache.delete(a.id); });
+    }
+    return contextCache.get(a.id);
+  }
   function renderResponders(a) {
     const BH = window.BoardHelpers; if (!BH) return;
     const sec = document.createElement('section'); sec.className = 'detail-section responders'; const h = document.createElement('h3'); h.textContent = 'Nearby responders'; sec.append(h);
     const body = document.createElement('div'); sec.append(body); detail.append(sec);
     const load = () => {
       body.replaceChildren(textNode('Loading nearby responders…', 'subtle'));
-      if (!contextCache.has(a.id)) {
-        const p = api(`/api/alerts/${encodeURIComponent(a.id)}/context`);
-        contextCache.set(a.id, p);
-        p.catch(err => { if (!(err.status === 404 && err.code === 'context_not_found') && contextCache.get(a.id) === p) contextCache.delete(a.id); });
-      }
-      contextCache.get(a.id).then(ctx => {
+      contextFor(a).then(ctx => {
         if (state.selected !== a.id || !sec.isConnected) return;
         paintResponders(body, ctx, BH);
       }, err => {
@@ -89,6 +93,39 @@
       });
     };
     load();
+  }
+  function renderHazards(a) {
+    const BH = window.BoardHelpers; if (!BH) return;
+    const sec = document.createElement('section'); sec.className = 'detail-section hazards'; const h = document.createElement('h3'); h.textContent = 'Nearby hazards'; sec.append(h);
+    const body = document.createElement('div'); sec.append(body); body.append(textNode('Loading nearby hazards…', 'subtle')); detail.append(sec);
+    contextFor(a).then(ctx => {
+      if (state.selected !== a.id || !sec.isConnected) return;
+      if (!Array.isArray(ctx?.hazards)) { sec.remove(); return; }
+      paintHazards(body, ctx.hazards, BH);
+    }, () => {
+      if (state.selected !== a.id || !sec.isConnected) return;
+      sec.remove();
+    });
+  }
+  function paintHazards(body, hazards, BH) {
+    body.replaceChildren();
+    if (!hazards.length) { body.append(textNode('No hazards within 50 km', 'subtle')); return; }
+    const sorted = BH.sortHazards(hazards), shown = sorted.slice(0, 5);
+    shown.forEach(hz => {
+      const item = document.createElement('div'); item.className = 'responder hazard';
+      const l1 = document.createElement('div'); l1.className = 'responder-name';
+      const nm = document.createElement('strong'); nm.textContent = (typeof hz.name === 'string' && hz.name.trim()) || 'unnamed'; l1.append(nm);
+      const pill = t => { if (!t) return; const x = document.createElement('span'); x.className = 'pill'; x.textContent = t; l1.append(' ', x); };
+      pill(BH.hazardKindMeta(hz.kind).label); pill(BH.humanize(hz.status)); pill(BH.humanize(hz.severity));
+      item.append(l1);
+      const dist = BH.formatHazardDistance(hz.distance_km), area = BH.formatArea(hz.area_ha), age = BH.ageLabel(hz.observed_at);
+      const parts = [dist === '-' ? '' : dist, area === '-' ? '' : area, age ? `observed ${age}` : ''].filter(Boolean);
+      if (parts.length) item.append(textNode(parts.join(' · '), 'responder-line'));
+      body.append(item);
+    });
+    if (sorted.length > shown.length) body.append(textNode(`+${sorted.length - shown.length} more`, 'subtle'));
+    const names = [...new Set(shown.map(hz => hz?.source?.name).filter(n => typeof n === 'string' && n.trim()))];
+    body.append(textNode(`${names.length ? `Source: ${names.join(' · ')}. ` : ''}Satellite-derived and delayed; not an official warning.`, 'subtle responders-source'));
   }
   function paintResponders(body, ctx, BH) {
     body.replaceChildren();

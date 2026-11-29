@@ -344,9 +344,10 @@ Approved 28 Nov.
 | T34 | LifeGuard landing page with mocked diversion demo (`landing/index.html`) | – | – | done | User pivot 28 Nov: pitch landing + mock EFB demo (heart attack, LPPT vs LPFR, hospital capability, HEMS range, airport holding). Orchestrator-written (pitch asset, not layer code; no spec round, user time pressure). Headless check desktop + 400 px: 0 JS errors, no overflow |
 | T35a | Hazards store side: model, geometry (pure Python), `HazardStore` (order, keyset cursor, coverage), testing helpers | – | [T35](specs/T35-hazards-data.md) | in progress | §4.8; spec approved (reviewer round 1 + orchestrator round 2) |
 | T35b | Hazards fetch side: EFFIS `modis.ba.poly.month` + GDACS + CEMS-RM fetchers, normaliser, `python -m seclayer.hazards fetch`, live-runner thread `--no-hazards`, `hazards` status feed | T35a | [T35](specs/T35-hazards-data.md) | approved | §4.8 |
-| T36 | Hazards exposure: REST `/v1/hazards*`, context `hazards`, MCP `find_hazards`, explain "Nearby hazards", A2A skill + text | T35 | [T36](specs/T36-hazards-api.md) | spec | §4.8 |
+| T36a | Hazards REST `/v1/hazards*`, context `hazards`, MCP `find_hazards`, explain "Nearby hazards" | T35a | [T36](specs/T36-hazards-api.md) | approved | §4.8; spec approved (reviewer round 1 + orchestrator round 2) |
+| T36b | Hazards A2A skill `find_hazards` + text phrases | T36a | [T36](specs/T36-hazards-api.md) | approved | §4.8 |
 | T37a | LifeGuard landing hazard chip (default off), scenario Monchique wildfire zone, degraded ranking | – | [T37](specs/T37-hazards-ui.md) | done | §4.8; spec approved after 2 rounds. 4 tests; headless (system Chrome) 1280 + 400 px: 0 JS errors, no overflow. STEMI t=1: chip off LPFR 65 vs LPPT 71; on LPFR 75 → LPPT |
-| T37b | Alerts board "Hazards" layer + event detail "Nearby hazards" via proxy | T36 | [T37](specs/T37-hazards-ui.md) | in progress | §4.8; coded against T36 spec with a fake layer |
+| T37b | Alerts board "Hazards" layer + event detail "Nearby hazards" via proxy | T36 | [T37](specs/T37-hazards-ui.md) | implemented | §4.8; coded against T36 spec with a fake layer. Alerts pytest 200 passed, 1 skipped; node 70 passed; headless vs fake layer 25/25. Check vs real layer pending T36a |
 
 ## 6. Repo map
 - [CLAUDE.md](CLAUDE.md): project context, Contract, current state, task board.

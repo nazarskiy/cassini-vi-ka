@@ -217,3 +217,12 @@ T37a implementation:
 - `#hazSrc` and the "Hazard delay" legend entry are always in the DOM and toggled with `hidden`; the delay bar segment is only emitted when `r.haz>0`, so the chip-off markup equals the old one.
 - Headless check used the system Google Chrome (`channel='chrome'`) because no Playwright Chromium was found in the user cache.
 - Map label is drawn below the polygon (above it collided with the plane at t=1).
+
+T37b implementation:
+- `mergeHazards` requires a ring of at least 3 positions (lenient vs the GeoJSON 4) so a hand-made triangle still draws; coordinates beyond lon/lat (altitude) are accepted.
+- `formatHazardDistance` shows `<0.1 km` for 0 < km < 0.05 (spec silent; avoids "0 km" for a non-zero distance).
+- Canvas mode: the hazard status shows "Map unavailable" only when the Hazards pref is on (the Flights/Ships status already prints it for every canvas case; avoids the text twice). The toggle is disabled either way.
+- The `renderHazards` footer lists the distinct sources of the shown (first 5) items, not of the "+N more".
+- Leaflet names the pane class `leaflet-haz-pane` (it strips "Pane" from `hazPane`); only matters for test selectors.
+- `node --test tests/alerts_js/` (directory form) fails on Node 24 with "test failed" before running anything (pre-existing; directory is treated as a module); `node --test tests/alerts_js/*.cjs` runs all 70 tests green.
+- Headless check used the system Chrome (`channel='chrome'`), a fake layer + in-process alerts app, `HAZARD_REFRESH_MS` patched to 3 s via route interception; script at the T37b scratchpad `check.py`. All 25 checks passed, 0 JS errors (the one console 502 line is the deliberately failed layer request).

@@ -35,6 +35,9 @@ EVIDENCE_ID = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 
 FACILITY_KINDS = ("hospital", "police", "fire_station")
 LIVE_ITEM_CAP = 2000
+HAZARD_KINDS = ("wildfire", "burnt_area", "flood", "other")
+HAZARD_STATUSES = ("active", "recent", "past")
+HAZARD_ITEM_CAP = 500
 LIVE_AIRFIELD_ID = re.compile(r"^[A-Za-z0-9]{3,4}$")
 LIVE_PORT_ID = re.compile(r"^[A-Za-z]{2}[A-Za-z0-9]{3}$")
 MAX_BBOX_LON_SPAN = 8.0
@@ -263,6 +266,39 @@ def create_app(
         if not isinstance(body, dict) or not isinstance(body.get("items"), list):
             raise _err(502, "layer_bad_response", "unexpected facilities response")
         return body
+
+    @app.get("/api/hazards/geojson")
+    async def hazards_geojson(
+        kind: list[str] = Query(default=[]),
+        hazard_status: list[str] = Query(default=[], alias="status"),
+        limit: int = Query(HAZARD_ITEM_CAP, ge=1, le=HAZARD_ITEM_CAP),
+    ):
+        kinds: list[str] = []
+        for item in kind:
+            if item not in HAZARD_KINDS:
+                raise _err(422, "invalid_kind", "kind must be wildfire, burnt_area, flood or other")
+            if item not in kinds:
+                kinds.append(item)
+        statuses: list[str] = []
+        for item in hazard_status:
+            if item not in HAZARD_STATUSES:
+                raise _err(422, "invalid_status", "status must be active, recent or past")
+            if item not in statuses:
+                statuses.append(item)
+        try:
+            body = await layer.hazards_geojson(kinds=kinds or None, statuses=statuses or None, limit=limit)
+        except LayerNotFound as exc:
+            raise _err(502, "hazards_unsupported", "layer has no hazards API") from exc
+        except LayerRejected as exc:
+            raise _err(502, "layer_rejected", "layer rejected hazards request") from exc
+        except LayerUnavailable as exc:
+            raise _err(502, "layer_unavailable", "layer is unavailable") from exc
+        if not isinstance(body, dict) or body.get("type") != "FeatureCollection" or not isinstance(body.get("features"), list):
+            raise _err(502, "layer_bad_response", "unexpected hazards response")
+        features = body["features"]
+        cut = len(features) > HAZARD_ITEM_CAP
+        body = {**body, "features": features[:HAZARD_ITEM_CAP], "truncated": body.get("truncated") is True or cut}
+        return JSONResponse(content=body, headers={"Cache-Control": "no-store"})
 
     async def _live_proxy(call, bbox: str | None, site: str | None, pattern, site_code: str, site_label: str):
         if bbox is None and not site:

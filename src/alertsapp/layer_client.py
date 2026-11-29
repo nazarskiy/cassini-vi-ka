@@ -211,6 +211,22 @@ class LayerClient:
             return {"items": body, "next_cursor": None}
         return body
 
+    async def hazards_geojson(
+        self,
+        *,
+        kinds: Sequence[str] | None,
+        statuses: Sequence[str] | None,
+        limit: int,
+    ) -> dict[str, Any]:
+        params: list[tuple[str, str]] = []
+        for kind in kinds or ():
+            params.append(("kind", kind))
+        for status in statuses or ():
+            params.append(("status", status))
+        params.append(("limit", str(limit)))
+        response = await self._request("GET", "/v1/hazards/geojson", params=params)
+        return response.json()
+
     async def live_aircraft(
         self,
         *,
