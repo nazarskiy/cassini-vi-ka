@@ -1,5 +1,5 @@
 # T39 Weather at sites and events: data (T39), exposure (T40), alerts UI (T41)
-Status: approved
+Status: done
 Brief: fetch METAR (airfields) and Open-Meteo (ports, airfields without METAR) into `data/weather.parquet`, plus ERA5 history for past events; expose it through REST, context, status, MCP and A2A; show it on the alerts board and in the event detail. Contract §4.9. Three parts: T39 and T41 run in parallel (disjoint files, T41 against a fake layer); T40 runs after T39.
 
 ## Goal
@@ -282,4 +282,12 @@ A board weather map layer, a `/api/weather` proxy (no UI consumer in this part; 
 <filled in by the reviewer: verdict + numbered issues>
 
 ## Deviations
+
+T40 (implementer report, recorded by orchestrator):
+1. `SiteWeatherOut` and the status-row `weather` fields live in `status.py` next to the other status models; only `WeatherItem`, `WeatherPage`, `EventContext.weather` are in `schemas.py`.
+2. The three A2A example phrases are inserted after "floods near EKCH" (keeps the `EXAMPLES[-3:]` pin in `test_a2a_parser.py`).
+3. `select_weather` in `routes_weather.py` is shared by REST, MCP and A2A; it imports `_haversine_km` from the weather store.
+4. A2A tests write fixtures to `settings.data_dir/weather.parquet` (a2a conftest not editable).
+5. The text parser also accepts `weather near <place>` and `weather at lon,lat`; the data part accepts `near`, `airfield`, `port`, `event_id`, `at`, `radius_km`.
+6. Tool-list tests updated for `get_weather`: `tests/api/test_api_mcp.py`, `test_api_facilities_mcp.py`, `test_api_hazards_mcp.py`. No golden file edited.
 - T41: the chip is appended inside the site row button (after the counts line), not outside it, so the whole row stays one click target. A `weather` object with an unknown `assessment` is treated as absent (no chip, section removed). The event pill reads `{glyph} {assessment}: {reasons}`; `WEATHER_GLYPHS`, `WEATHER_VERDICTS` are also exported. The event-detail verdict is shown capitalised. No headless browser check was run (minimal testing requested).

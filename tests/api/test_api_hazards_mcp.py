@@ -40,7 +40,7 @@ def test_mcp_lists_find_hazards(happ):
         return {t.name for t in (await s.list_tools()).tools}
     assert mcp_run(happ, fn) == {"query_events", "get_event", "explain_event", "compare_to_baseline",
                                  "get_evidence", "get_status", "find_facilities", "get_event_context",
-                                 "find_hazards"}
+                                 "find_hazards", "get_weather"}
 
 
 def test_find_hazards_by_airfield(happ):

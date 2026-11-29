@@ -60,6 +60,12 @@ def build_agent_card(settings: Settings, *, watch_enabled: bool = False) -> Agen
                          ["hazards near LPFR", "fires near FIHEL", "floods near EKCH",
                           '{"skill":"find_hazards","airfield":"LPFR","kind":"wildfire","limit":5}'],
                          tags=["hazards", "fire", "flood", "air", "maritime"]))
+    skills.append(_skill("get_weather", "Weather at a site or event",
+                         "Weather (METAR, Open-Meteo, ERA5 reanalysis) at a monitored airfield or port, or at an event's time, "
+                         "with a benign, marginal or severe assessment. Not an aviation weather briefing.",
+                         ["weather at EKCH", "weather at port FIHEL", "weather for evt_01M8GTAMB0KNQHJ4Q3W2Z5X7YC",
+                          '{"skill":"get_weather","airfield":"EKCH","at":"2026-11-29T10:00:00Z"}'],
+                         tags=["weather", "air", "maritime"]))
     skills.append(_skill("status", "Live status",
                          "Live snapshot of monitored airfields and ports: feed health, current counts, baseline ratio, "
                          "watchlisted vessels, events in the last 24 h.",

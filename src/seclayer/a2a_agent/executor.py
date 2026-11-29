@@ -16,6 +16,7 @@ from fastapi import FastAPI
 
 from seclayer.a2a_agent.parser import EXAMPLES, NeedInput, parse_message
 from seclayer.a2a_agent.watches import WatchLimitReached, WatchRegistry
+from seclayer.api.routes_weather import select_weather
 from seclayer.api.status import get_status_cached, status_text
 from seclayer.api.shared_views import (
     _HAZARD_LABEL,
@@ -28,7 +29,9 @@ from seclayer.api.shared_views import (
     explain_hazards,
     facility_row,
     get_facility_store,
+    event_weather,
     get_hazard_store,
+    get_weather_store,
     resolve_locator,
     responders_lines,
 )
@@ -84,23 +87,26 @@ class SeclayerExecutor(AgentExecutor):
                 def explain_work():
                     ev = store.get(req.event_id)
                     if ev is None:
-                        return None, None, None
+                        return None, None, None, None
                     fstore = get_facility_store(self._app.state)
                     hazards = explain_hazards(get_hazard_store(self._app.state), ev)
-                    return ev, (event_context(fstore, ev) if dataset_loaded(fstore) else None), hazards
+                    weather = event_weather(get_weather_store(self._app.state), ev)
+                    return ev, (event_context(fstore, ev) if dataset_loaded(fstore) else None), hazards, weather
 
-                event, ctx, hazards = await asyncio.to_thread(explain_work)
+                event, ctx, hazards, weather = await asyncio.to_thread(explain_work)
                 if event is None:
                     await self._safe_terminal(updater.failed, updater.new_agent_message(
                         [new_text_part(f"event_not_found: no event with id {req.event_id}")]))
                     return
-                await updater.add_artifact([new_text_part(explain_event_text(event, ctx, hazards)),
+                await updater.add_artifact([new_text_part(explain_event_text(event, ctx, hazards, weather)),
                                             new_data_part({"event": event.model_dump(mode="json")})], name="explanation")
                 await self._safe_terminal(updater.complete)
             elif req.skill == "find_facilities":
                 await self._find_facilities(updater, req)
             elif req.skill == "find_hazards":
                 await self._find_hazards(updater, req)
+            elif req.skill == "get_weather":
+                await self._get_weather(updater, req)
             elif req.skill == "status":
                 # Data-part numbers come back as floats (protobuf Struct), e.g. aircraft_now 31.0.
                 status = await asyncio.to_thread(get_status_cached, self._app.state)
@@ -193,6 +199,42 @@ class SeclayerExecutor(AgentExecutor):
                              f"observed {h['observed_at'][:16]}Z")
             text = f"{data['count']} hazards within {r} km of {label}, nearest first:\n" + "\n".join(lines)
         await updater.add_artifact([new_text_part(text), new_data_part(data)], name="hazards")
+        await self._safe_terminal(updater.complete)
+
+    async def _get_weather(self, updater: TaskUpdater, req) -> None:
+        state = self._app.state
+        when = datetime.fromisoformat(req.at.replace("Z", "+00:00")) if req.at else None
+
+        def work():
+            store = get_weather_store(state)
+            if req.event_id is not None:
+                event = state.event_store.get(req.event_id)
+                if event is None:
+                    raise ValueError(f"event_not_found: no event with id {req.event_id}")
+                row = event_weather(store, event)
+                return [row] if row else []
+            if req.near is not None:
+                return select_weather(store, near=req.near, radius_km=req.radius_km, at=when)
+            return select_weather(store, sites=[req.airfield or req.port], at=when)
+
+        try:
+            rows = await asyncio.to_thread(work)
+        except ValueError as exc:
+            await self._safe_terminal(updater.failed, updater.new_agent_message([new_text_part(str(exc))]))
+            return
+        if not rows:
+            text = "no weather record for this event" if req.event_id else "no weather records match"
+        else:
+            lines = []
+            for w in rows:
+                vis = w["visibility_m"]
+                lines.append(f"- {w['site']} {w['observed_at'][:16]}Z {w['kind']}: {w['assessment']}"
+                             + (f" ({', '.join(w['assessment_reasons'])})" if w["assessment_reasons"] else "")
+                             + (f", wind {w['wind_kt']:g} kt" if w["wind_kt"] is not None else "")
+                             + (f", visibility {vis:g} m" if vis is not None else ""))
+            text = f"{len(rows)} weather record(s):\n" + "\n".join(lines)
+        await updater.add_artifact([new_text_part(text), new_data_part({"count": len(rows), "weather": rows})],
+                                   name="weather")
         await self._safe_terminal(updater.complete)
 
     async def _watch(self, context: RequestContext, updater: TaskUpdater, req) -> None:

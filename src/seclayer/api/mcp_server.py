@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import datetime
 from contextlib import asynccontextmanager
 from typing import Annotated, Any
 
@@ -24,17 +25,23 @@ from seclayer.api.shared_views import (
     HAZARD_MAX_RADIUS_KM,
     HAZARD_STATUSES,
     RESPONDER_KINDS,
+    WEATHER_DEFAULT_RADIUS_KM,
+    WEATHER_MAX_RADIUS_KM,
     compact_event_row,
     compact_facility_row,
     compact_hazard_row,
     dataset_loaded,
     event_context,
     explain_event_text,
+    event_weather,
     explain_hazards,
     get_facility_store,
     get_hazard_store,
+    get_weather_store,
+    parse_lonlat,
     resolve_locator,
 )
+from seclayer.api.routes_weather import select_weather
 from seclayer.facilities.model import FacilityQuery
 from seclayer.hazards import HazardQuery
 from seclayer.evidence.store import EvidenceIntegrityError, EvidenceNotFound, InvalidEvidenceUri, find_evidence
@@ -109,7 +116,8 @@ def mount_mcp(app: FastAPI) -> None:
                 return None
             store = get_facility_store(app.state)
             ctx = event_context(store, event) if dataset_loaded(store) else None
-            return explain_event_text(event, ctx, explain_hazards(get_hazard_store(app.state), event))
+            return explain_event_text(event, ctx, explain_hazards(get_hazard_store(app.state), event),
+                                      event_weather(get_weather_store(app.state), event))
 
         text = await asyncio.to_thread(work)
         if text is None:
@@ -230,6 +238,50 @@ def mount_mcp(app: FastAPI) -> None:
                               structuredContent={"result": rows})
 
     @mcp.tool()
+    async def get_weather(
+        airfield: str | None = None, port: str | None = None, event_id: str | None = None,
+        near: str | list[float] | None = None, at: str | None = None,
+        radius_km: float = WEATHER_DEFAULT_RADIUS_KM,
+    ) -> Annotated[CallToolResult, list[dict]]:
+        """Weather at a monitored airfield or port, near a point, or at an event's time (METAR, Open-Meteo, ERA5 reanalysis). Gives a benign/marginal/severe assessment; not an aviation weather briefing."""
+        if sum(x is not None for x in (airfield, port, event_id, near)) != 1:
+            raise _tool_error("invalid_parameter", "give exactly one of airfield, port, event_id, near")
+        if not (0 < radius_km <= WEATHER_MAX_RADIUS_KM):  # also rejects NaN
+            raise _tool_error("invalid_parameter", "radius_km must be greater than 0 and at most 100")
+        when = None
+        if at is not None:
+            try:
+                when = datetime.fromisoformat(at.replace("Z", "+00:00"))
+            except ValueError:
+                raise _tool_error("invalid_parameter", "at must be an ISO 8601 time with Z or an offset") from None
+            if when.tzinfo is None:
+                raise _tool_error("invalid_parameter", "at must include a timezone (Z or an offset)")
+
+        def work():
+            store = get_weather_store(app.state)
+            if event_id is not None:
+                event = app.state.event_store.get(event_id)
+                if event is None:
+                    raise ValueError("event_not_found: event not found")
+                row = event_weather(store, event)
+                return [row] if row else []
+            if near is not None:
+                return select_weather(store, near=parse_lonlat(near), radius_km=radius_km, at=when)
+            return select_weather(store, sites=[(airfield or port).strip().upper()], at=when)
+
+        try:
+            rows = await asyncio.to_thread(work)
+        except ValueError as exc:
+            msg = str(exc)
+            code = msg.split(": ", 1)[0] if ": " in msg else "invalid_parameter"
+            raise _tool_error(code, msg.split(": ", 1)[-1]) from None
+        if not rows:
+            text = "no weather record for this event" if event_id is not None else "no weather records match"
+            return CallToolResult(content=[TextContent(type="text", text=text)], structuredContent={"result": []})
+        return CallToolResult(content=[TextContent(type="text", text=json.dumps(r, separators=(",", ":"))) for r in rows],
+                              structuredContent={"result": rows})
+
+    @mcp.tool()
     async def get_event_context(id: str) -> dict:
         """Nearby hospitals, police stations and fire stations for an event (25 km; OpenStreetMap, no live availability), plus fire and flood hazards within 50 km."""
         def work():
@@ -237,7 +289,8 @@ def mount_mcp(app: FastAPI) -> None:
             if event is None:
                 return None
             return event_context(get_facility_store(app.state), event, DEFAULT_RADIUS_KM,
-                                 hazard_store=get_hazard_store(app.state))
+                                 hazard_store=get_hazard_store(app.state),
+                                 weather_store=get_weather_store(app.state))
 
         ctx = await asyncio.to_thread(work)
         if ctx is None:

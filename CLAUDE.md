@@ -24,6 +24,12 @@ On top of it, build a **watchlist-alerts app** that uses only the layer's public
 **Judging:** a third of the score is team fit; business value and the pitch also count. Show a concrete user, real metrics and honest limits.
 
 ## 3. Current state (update after every task)
+- **29 Nov, 13:50** (weather, T39–T41, Contract §4.9; user ask "add weather data", option 1, minimal tests):
+  - New `seclayer.weather`: METAR (NOAA AWC) at airfields, Open-Meteo current at ports, ERA5 backfill for past events. `python -m seclayer.weather fetch|backfill|stats`; live thread every 10 min (`--no-weather`). Real fetch: 7 METAR + 8 Open-Meteo; EKCH marginal (ceiling 1400 ft).
+  - Exposure: REST `/v1/weather`, context `weather`, status site `weather` + `weather` feed, MCP `get_weather`, explain "Weather at event time", A2A `get_weather` + `weather at EKCH`. Board weather chip + event-detail line.
+  - PITCH.md §14: archived METARs (Iowa Mesonet) show weather benign at onset of all 9 closures, benign throughout in 7 of 9 (EDDM 2 Oct fog later; EYVI 30 Oct low ceiling, our miss).
+  - Not verified: UI against the real layer in a browser; non-null event context on real data; ERA5 backfill on real backtest events (none in `data/events` here).
+  - Suite: 1793 passed, 5 skipped; alerts JS 78.
 - **29 Nov, 11:20** (IRIS², T38; user ask "add IRIS² to the project", option B):
   - LifeGuard landing: "IRIS² link" chip (default off) draws a labelled simulated EU secure-satellite link (aircraft → satellite → winning hospital and airport) and a "Delivery" card (cockpit EFB, airline ops, hospital pre-alert with ETA, ambulance/air ambulance). Ranking unchanged. "Secure delivery" box in How it works, limits bullet.
   - PITCH.md §13: story (Copernicus detects, GNSS positions, IRIS² delivers), honest limits (not in service until ~2030, no API, commercial satcom exists today), Q&A. No layer or Contract change.
@@ -398,7 +404,7 @@ Approved 28 Nov.
 | T37b | Alerts board "Hazards" layer + event detail "Nearby hazards" via proxy | T36 | [T37](specs/T37-hazards-ui.md) | done | §4.8. Alerts pytest 200 passed, 1 skipped; node 70 passed; headless vs fake layer 25/25; orchestrator e2e vs real layer + real data: 333 hazards drawn, 0 JS errors |
 | T38 | LifeGuard "IRIS² link" chip (simulated EU secure-satellite delivery: map link + Delivery card, ranking unchanged) + PITCH.md §13 | – | [T38](specs/T38-iris2-link.md) | done | User ask 29 Nov "add IRIS² to the project", option B (pitch + landing only, no Contract change). IRIS² not in service (~2030), no API: everything labelled simulated. Spec approved by orchestrator (no separate reviewer, deadline). 9 static tests (landing 13 passed); headless system Chrome 1280 + 400 px 36/36: ranking identical chip on/off for all conditions, 0 JS errors, no overflow |
 | T39 | Weather data: `seclayer.weather` (model, assessment rule, METAR + Open-Meteo + ERA5 fetchers, `WeatherStore`), `fetch`/`backfill` CLI, 10-min live thread `--no-weather` | – | [T39](specs/T39-weather.md) | done | §4.9; user ask 29 Nov, option 1; minimal tests (user). 21 tests. Real fetch: METAR 7 airfields + Open-Meteo 8; EKCH marginal (ceiling 1400 ft, MVFR). Backfill: 5 stored events all <5 days old → ERA5 skipped (no backtest events in `data/events` on this Mac) |
-| T40 | Weather exposure: REST `/v1/weather`, context `weather`, status site `weather` + `weather` feed, MCP `get_weather`, explain "Weather at event time", A2A skill + text | T39 | [T39](specs/T39-weather.md) | approved | §4.9 |
+| T40 | Weather exposure: REST `/v1/weather`, context `weather`, status site `weather` + `weather` feed, MCP `get_weather`, explain "Weather at event time", A2A skill + text | T39 | [T39](specs/T39-weather.md) | done | §4.9. api+a2a+weather 527 passed; full suite 1793 passed, 5 skipped. Smoke on real data: `/v1/weather` 15 sites, status feed + site weather OK; context `weather` null (no stored event within ± 3 h, no ERA5 rows on this Mac) |
 | T41 | Alerts app: board weather chip per site, event detail weather line (status + context pass-through, no new proxy) | – | [T39](specs/T39-weather.md) | done | §4.9. node 78 passed, alerts pytest passed (1 skip); fake data only, real check after T40 |
 
 ## 6. Repo map

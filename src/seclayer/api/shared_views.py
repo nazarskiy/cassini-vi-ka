@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import typing
+from datetime import UTC, datetime
 from typing import Any
 
 from seclayer.facilities.model import FacilityHit
@@ -11,6 +12,8 @@ from seclayer.facilities.store import FacilityStore
 from seclayer.hazards import HazardHit, HazardQuery, HazardStore, Kind, Status
 from seclayer.models import Event, Subject, SubjectKind
 from seclayer.sites import load_port_catalog, lookup_airfield
+from seclayer.weather.model import WeatherRecord
+from seclayer.weather.store import WeatherStore
 
 RESPONDER_KINDS: tuple[str, ...] = ("hospital", "police", "fire_station")
 DEFAULT_RADIUS_KM = 25.0
@@ -26,6 +29,16 @@ HAZARD_DEFAULT_RADIUS_KM = 50.0
 HAZARD_MAX_RADIUS_KM = 500.0
 _HAZARD_LABEL = {"wildfire": "Wildfire", "burnt_area": "Burnt area", "flood": "Flood", "other": "Hazard"}
 _STATUS_RANK = {"active": 0, "recent": 1, "past": 2}
+
+WEATHER_CONTEXT_RADIUS_KM = 25.0
+WEATHER_WINDOW_H = 3
+WEATHER_DEFAULT_RADIUS_KM = 25.0
+WEATHER_MAX_RADIUS_KM = 100.0
+_WEATHER_VERDICT = {
+    "benign": "benign: weather unlikely to explain the disruption",
+    "marginal": "marginal: weather may have contributed, not conclusive",
+    "severe": "severe: weather may explain it",
+}
 
 _NEW_SUBJECT_KEYS = ("mmsi", "imo", "name", "flag", "port")
 
@@ -128,14 +141,42 @@ def explain_hazards(store: HazardStore, event: Event) -> dict | None:
     return {"retrieved_at": store.coverage()["retrieved_at"], "items": event_hazards(store, event)}
 
 
+def get_weather_store(state) -> WeatherStore:
+    """state.weather_store after reload_if_changed() (stat only; never raises)."""
+    store = state.weather_store
+    store.reload_if_changed()
+    return store
+
+
+def weather_row(rec: WeatherRecord, distance_km: float | None = None) -> dict:
+    data = rec.model_dump(mode="json")
+    data["distance_km"] = distance_km
+    return data
+
+
+def event_weather(store: WeatherStore, event: Event) -> dict | None:
+    """Record nearest `time.start` (within 3 h) at the event's airfield or port, else at the nearest site
+    with records within 25 km of the event point; None when nothing is found."""
+    start = event.time.start
+    site = event.subject.airfield or event.subject.port
+    rec = store.at(site, start, WEATHER_WINDOW_H) if site else None
+    if rec is None:
+        near = store.nearest_site(event_point(event), WEATHER_CONTEXT_RADIUS_KM)
+        if near is not None:
+            rec = store.at(near[0], start, WEATHER_WINDOW_H)
+    return weather_row(rec) if rec is not None else None
+
+
 def event_context(store: FacilityStore, event: Event, radius_km: float = DEFAULT_RADIUS_KM,
-                  hazard_store: HazardStore | None = None) -> dict:
+                  hazard_store: HazardStore | None = None, weather_store: WeatherStore | None = None) -> dict:
     point = event_point(event)
     hits = store.nearest(point, radius_km, per_kind=CONTEXT_PER_KIND)
     out = {"event_id": event.id, "point": [point[0], point[1]], "radius_km": float(radius_km),
            "responders": {k: [facility_row(h) for h in v] for k, v in hits.items()}}
     if hazard_store is not None:
         out["hazards"] = event_hazards(hazard_store, event)
+    if weather_store is not None:
+        out["weather"] = event_weather(weather_store, event)
     return out
 
 
@@ -254,7 +295,53 @@ def hazard_lines(items: list[dict], retrieved_at: str | None) -> list[str]:
     return lines
 
 
-def explain_event_text(event: Event, context: dict | None = None, hazards: dict | None = None) -> str:
+def _fmt_visibility(m: float) -> str:
+    if m >= 9999:
+        return "10 km or more"
+    if m < 1000:
+        return f"{m:g} m"
+    return f"{m / 1000:.1f} km"
+
+
+def _source_label(name: str) -> str:
+    return "METAR" if "METAR" in name else "ERA5" if "ERA5" in name else "Open-Meteo"
+
+
+def _parse_iso(ts: str) -> datetime:
+    return datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(UTC)
+
+
+def weather_lines(w: dict, event: Event) -> list[str]:
+    obs = _parse_iso(w["observed_at"])
+    minutes = round((obs - event.time.start).total_seconds() / 60)
+    rel = f"{abs(minutes)} min {'before' if minutes < 0 else 'after'} event start"
+    parts: list[str] = []
+    if w.get("wind_kt") is not None:
+        wind = f"wind {w['wind_dir_deg']}° " if w.get("wind_dir_deg") is not None else "wind "
+        wind += f"{w['wind_kt']:g} kt"
+        if w.get("gust_kt") is not None:
+            wind += f" gusting {w['gust_kt']:g}"
+        parts.append(wind)
+    if w.get("visibility_m") is not None:
+        parts.append(f"visibility {_fmt_visibility(w['visibility_m'])}")
+    if w.get("ceiling_ft") is not None:
+        parts.append(f"ceiling {w['ceiling_ft']:g} ft")
+    if w.get("temp_c") is not None:
+        parts.append(f"temp {w['temp_c']:g} °C")
+    if w.get("flight_category"):
+        parts.append(f"flight category {w['flight_category']}")
+    label = _source_label(w["source"]["name"])
+    head = f"Weather at event time ({label} {w['site']}, observed {obs:%H:%M}Z {rel})"
+    lines = [head + (": " + ", ".join(parts) if parts else "") + "."]
+    reasons = f" ({', '.join(w['assessment_reasons'])})" if w.get("assessment_reasons") else ""
+    lines.append(f"Weather assessment: {w['assessment']}{reasons}. {_WEATHER_VERDICT[w['assessment']]}")
+    if w.get("kind") == "reanalysis":
+        lines.append("ERA5 reanalysis has ~31 km resolution and no visibility or ceiling: fog cannot be ruled out.")
+    return lines
+
+
+def explain_event_text(event: Event, context: dict | None = None, hazards: dict | None = None,
+                       weather: dict | None = None) -> str:
     lines = [f"{event.type.value}: {event.summary}", f"Score: {event.score}; confidence: {event.confidence}."]
     sea = event.subject.kind in (SubjectKind.vessel, SubjectKind.port)
     if sea:
@@ -268,6 +355,8 @@ def explain_event_text(event: Event, context: dict | None = None, hazards: dict 
         lines.extend(responders_lines(context))
     if hazards is not None:
         lines.extend(hazard_lines(hazards["items"], hazards["retrieved_at"]))
+    if weather is not None:
+        lines.extend(weather_lines(weather, event))
     if sea:
         lines.append("AIS identity is self-reported and can be wrong or spoofed; "
                      "a list match is not proof of sanctions evasion.")

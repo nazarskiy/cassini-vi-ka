@@ -34,7 +34,7 @@ def test_mcp_protocol_and_tools(app, settings, seed):
                 async with ClientSession(read, write) as session:
                     await session.initialize()
                     tools = await session.list_tools()
-                    assert {t.name for t in tools.tools} == {"query_events", "get_event", "explain_event", "compare_to_baseline", "get_evidence", "get_status", "find_facilities", "get_event_context", "find_hazards"}
+                    assert {t.name for t in tools.tools} == {"query_events", "get_event", "explain_event", "compare_to_baseline", "get_evidence", "get_status", "find_facilities", "get_event_context", "find_hazards", "get_weather"}
                     result = await session.call_tool("get_event", {"id": ev.id})
                     assert json.loads(result.content[0].text)["id"] == ev.id
                     query = await session.call_tool("query_events", {"type": "airport_disruption", "limit": 10})

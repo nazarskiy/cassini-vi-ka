@@ -13,7 +13,8 @@ from seclayer.filters import EventFilter
 from seclayer.hazards import Kind, Status
 from seclayer.models import EVENT_ID_RE
 
-Skill = Literal["query_events", "explain_event", "watch", "status", "find_facilities", "find_hazards"]
+Skill = Literal["query_events", "explain_event", "watch", "status", "find_facilities", "find_hazards",
+               "get_weather"]
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,7 @@ class SkillRequest:
     speciality: tuple[str, ...] | None = None
     emergency: bool | None = None
     statuses: tuple[str, ...] | None = None  # find_hazards only (kinds holds hazard kinds; radius_km up to 500)
+    at: str | None = None  # get_weather only: ISO 8601 time with Z or offset (locator fields as for find_facilities)
 
 
 class NeedInput(Exception):
@@ -50,12 +52,15 @@ EXAMPLES: tuple[str, ...] = (
     "hazards near LPFR",
     "fires near FIHEL",
     "floods near EKCH",
+    "weather at EKCH",
+    "weather at port FIHEL",
+    "weather for evt_01M8GTAMB0KNQHJ4Q3W2Z5X7YC",
     "events at port FIHEL last 24h",
     "watch mmsi 273123456",
     "status",
 )
 
-_SKILLS = ("query_events", "explain_event", "watch", "status", "find_facilities", "find_hazards")
+_SKILLS = ("query_events", "explain_event", "watch", "status", "find_facilities", "find_hazards", "get_weather")
 _QUERY_VERBS = {"events", "query", "show", "find", "list"}
 _FILLERS = {"in", "for", "the", "of", "with", "and", "a", "new", "all", "latest", "me", "event", "events"}
 _TYPE_ALIASES = {
@@ -370,7 +375,44 @@ def _parse_hazard_text(tokens: list[str]) -> SkillRequest:
     return SkillRequest(skill="find_hazards", kinds=kinds, statuses=statuses, radius_km=radius, limit=limit, **loc)
 
 
+_WX_KEYS = ("skill", "near", "airfield", "port", "event_id", "at", "radius_km")
+
+
+def _parse_weather_data(data: dict) -> SkillRequest:
+    extra = sorted(str(k) for k in data if k not in _WX_KEYS)
+    if extra:
+        raise _fail(f"Unknown key(s) in data part: {', '.join(extra)}. Allowed: {', '.join(_WX_KEYS)}.")
+    kw = _parse_locator(data, "get_weather")
+    at = data.get("at")
+    if at is not None:
+        try:
+            ok = isinstance(at, str) and datetime.fromisoformat(at.replace("Z", "+00:00")).tzinfo is not None
+        except ValueError:
+            ok = False
+        if not ok:
+            raise _fail(f"at must be an ISO 8601 time with Z or an offset, got {at!r}.")
+        kw["at"] = at
+    radius = _fac_radius(data["radius_km"]) if data.get("radius_km") is not None else 25.0
+    return SkillRequest(skill="get_weather", radius_km=radius, **kw)
+
+
+def _parse_weather_text(tokens: list[str]) -> SkillRequest:
+    i = 1
+    if i < len(tokens) and tokens[i].lower() == "for":
+        if i + 2 != len(tokens) or not EVENT_ID_RE.match(tokens[i + 1]):
+            raise _fail("weather for needs exactly one event id like evt_<26 chars>.")
+        return SkillRequest(skill="get_weather", event_id=tokens[i + 1])
+    if i < len(tokens) and tokens[i].lower() in ("near", "at", "around"):
+        loc, i = _fac_site(tokens, i + 1)
+        if i < len(tokens):
+            raise _fail(f"I could not understand {tokens[i]!r}. Use 'weather at <place>' or 'weather for <event id>'.")
+        return SkillRequest(skill="get_weather", **loc)
+    raise _fail("I need 'at' and a place (ICAO code, UN/LOCODE or lon,lat) or 'for <event id>'.")
+
+
 def _parse_data(data: dict) -> SkillRequest:
+    if data.get("skill") == "get_weather":
+        return _parse_weather_data(data)
     if data.get("skill") == "find_facilities":
         return _parse_facility_data(data)
     if data.get("skill") == "find_hazards":
@@ -381,9 +423,9 @@ def _parse_data(data: dict) -> SkillRequest:
         raise _fail(f"Unknown key(s) in data part: {', '.join(extra)}. Allowed: skill, filter, limit, id.")
     skill = data.get("skill")
     if skill is None:
-        raise _fail("The data part needs a 'skill' (query_events, explain_event, watch, status, find_facilities or find_hazards).")
+        raise _fail("The data part needs a 'skill' (query_events, explain_event, watch, status, find_facilities, find_hazards or get_weather).")
     if skill not in _SKILLS:
-        raise _fail(f"Unknown skill {skill!r}. Use one of: query_events, explain_event, watch, status, find_facilities, find_hazards.")
+        raise _fail(f"Unknown skill {skill!r}. Use one of: query_events, explain_event, watch, status, find_facilities, find_hazards, get_weather.")
     if skill == "status":
         if len(data) > 1:
             raise _fail("status takes no other fields.")
@@ -416,6 +458,8 @@ def _parse_text(text: str, now: datetime) -> SkillRequest:
     if not tokens:
         raise _fail("I received no request.")
     head = tokens[1:] if tokens[0].lower() in ("find", "show", "list") and len(tokens) > 1 else tokens
+    if head[0].lower() == "weather":
+        return _parse_weather_text(head)
     if _is_hazard_head(head):
         return _parse_hazard_text(head)
     if head[0].lower() in _KIND_WORDS or head[0].lower() in ("responders", "emergency"):

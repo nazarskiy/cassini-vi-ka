@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from seclayer.facilities.model import Facility
 from seclayer.filters import EventFilter
 from seclayer.hazards import Hazard
+from seclayer.weather.model import WeatherRecord
 from seclayer.models import Event, UtcDatetime
 
 
@@ -174,12 +175,21 @@ class HazardsPage(BaseModel):
     next_cursor: str | None
 
 
+class WeatherItem(WeatherRecord):
+    distance_km: float | None = None
+
+
+class WeatherPage(BaseModel):
+    items: list[WeatherItem]
+
+
 class EventContext(BaseModel):
     event_id: str
     point: tuple[float, float]
     radius_km: float
     responders: dict[str, list[FacilityItem]]
     hazards: list[HazardItem] = []
+    weather: WeatherItem | None = None
 
 
 class FacilityCoverage(BaseModel):
