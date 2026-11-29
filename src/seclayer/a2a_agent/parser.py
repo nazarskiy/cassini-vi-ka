@@ -5,14 +5,15 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 from pydantic import ValidationError
 
 from seclayer.filters import EventFilter
+from seclayer.hazards import Kind, Status
 from seclayer.models import EVENT_ID_RE
 
-Skill = Literal["query_events", "explain_event", "watch", "status", "find_facilities"]
+Skill = Literal["query_events", "explain_event", "watch", "status", "find_facilities", "find_hazards"]
 
 
 @dataclass(frozen=True)
@@ -29,6 +30,7 @@ class SkillRequest:
     radius_km: float = 25.0
     speciality: tuple[str, ...] | None = None
     emergency: bool | None = None
+    statuses: tuple[str, ...] | None = None  # find_hazards only (kinds holds hazard kinds; radius_km up to 500)
 
 
 class NeedInput(Exception):
@@ -45,12 +47,15 @@ EXAMPLES: tuple[str, ...] = (
     "police near FIHEL",
     "responders for evt_01M8GTAMB0KNQHJ4Q3W2Z5X7YC",
     '{"skill":"find_facilities","airfield":"LKPR","kind":"hospital","limit":5}',
+    "hazards near LPFR",
+    "fires near FIHEL",
+    "floods near EKCH",
     "events at port FIHEL last 24h",
     "watch mmsi 273123456",
     "status",
 )
 
-_SKILLS = ("query_events", "explain_event", "watch", "status", "find_facilities")
+_SKILLS = ("query_events", "explain_event", "watch", "status", "find_facilities", "find_hazards")
 _QUERY_VERBS = {"events", "query", "show", "find", "list"}
 _FILLERS = {"in", "for", "the", "of", "with", "and", "a", "new", "all", "latest", "me", "event", "events"}
 _TYPE_ALIASES = {
@@ -142,13 +147,10 @@ def _str_list(value: Any, name: str) -> list[str]:
     return [p.strip().lower() for x in items for p in x.split(",") if p.strip()]
 
 
-def _parse_facility_data(data: dict) -> SkillRequest:
-    extra = sorted(str(k) for k in data if k not in _FAC_KEYS)
-    if extra:
-        raise _fail(f"Unknown key(s) in data part: {', '.join(extra)}. Allowed: {', '.join(_FAC_KEYS)}.")
+def _parse_locator(data: dict, skill: str = "find_facilities") -> dict[str, Any]:
     locs = [k for k in ("near", "airfield", "port", "event_id") if data.get(k) is not None]
     if len(locs) != 1:
-        raise _fail("find_facilities needs exactly one of near, airfield, port, event_id.")
+        raise _fail(f"{skill} needs exactly one of near, airfield, port, event_id.")
     kw: dict[str, Any] = {}
     loc = locs[0]
     val = data[loc]
@@ -180,6 +182,14 @@ def _parse_facility_data(data: dict) -> SkillRequest:
         if not isinstance(val, str) or not EVENT_ID_RE.match(val):
             raise _fail(f"event_id must be an event id like evt_<26 chars>, got {val!r}.")
         kw["event_id"] = val
+    return kw
+
+
+def _parse_facility_data(data: dict) -> SkillRequest:
+    extra = sorted(str(k) for k in data if k not in _FAC_KEYS)
+    if extra:
+        raise _fail(f"Unknown key(s) in data part: {', '.join(extra)}. Allowed: {', '.join(_FAC_KEYS)}.")
+    kw: dict[str, Any] = _parse_locator(data, "find_facilities")
     if data.get("kind") is not None:
         kinds = _str_list(data["kind"], "kind")
         if not kinds or any(k not in _FAC_KINDS for k in kinds):
@@ -225,6 +235,33 @@ def _fac_site(tokens: list[str], i: int) -> tuple[dict[str, Any], int]:
     raise _fail(_SITE_MSG.format(tok))
 
 
+def _parse_tail(tokens: list[str], i: int, default_radius: float, max_radius: float) -> tuple[float, int, int]:
+    """Parse the optional 'within|radius N [km]' and 'limit N' tail; returns (radius, limit, next index)."""
+    radius, limit = default_radius, 10
+    while i < len(tokens):
+        low = tokens[i].lower()
+        if low in ("within", "radius"):
+            if i + 1 >= len(tokens):
+                raise _fail(f"'{tokens[i]}' needs a number of km.")
+            m = _RADIUS_RE.match(tokens[i + 1])
+            if not m:
+                raise _fail(f"'{tokens[i + 1]}' is not a radius like 10, 10km or 10.5 km.")
+            radius = float(m.group(1))
+            i += 2
+            if not m.group(2) and i < len(tokens) and tokens[i].lower() == "km":
+                i += 1
+            if not 0 < radius <= max_radius:
+                raise _fail(f"the radius must be greater than 0 and at most {max_radius:g} km.")
+        elif low == "limit":
+            if i + 1 >= len(tokens) or not tokens[i + 1].isdigit():
+                raise _fail("limit must be a whole number from 1 to 50.")
+            limit = _fac_limit(int(tokens[i + 1]))
+            i += 2
+        else:
+            raise _fail(f"I could not understand {tokens[i]!r}. Use 'within N km' or 'limit N'.")
+    return radius, limit, i
+
+
 def _parse_facility_text(tokens: list[str]) -> SkillRequest:
     i = 0
     emergency = False
@@ -257,44 +294,96 @@ def _parse_facility_text(tokens: list[str]) -> SkillRequest:
     else:
         raise _fail("I need 'near', 'at' or 'around' and a place (ICAO code, UN/LOCODE or lon,lat)"
                     + (" or 'for <event id>'." if kinds is None else "."))
-    radius, limit = 25.0, 10
-    while i < len(tokens):
-        low = tokens[i].lower()
-        if low in ("within", "radius"):
-            if i + 1 >= len(tokens):
-                raise _fail(f"'{tokens[i]}' needs a number of km.")
-            m = _RADIUS_RE.match(tokens[i + 1])
-            if not m:
-                raise _fail(f"'{tokens[i + 1]}' is not a radius like 10, 10km or 10.5 km.")
-            radius = float(m.group(1))
-            i += 2
-            if not m.group(2) and i < len(tokens) and tokens[i].lower() == "km":
-                i += 1
-            if not 0 < radius <= 100:
-                raise _fail("the radius must be greater than 0 and at most 100 km.")
-        elif low == "limit":
-            if i + 1 >= len(tokens) or not tokens[i + 1].isdigit():
-                raise _fail("limit must be a whole number from 1 to 50.")
-            limit = _fac_limit(int(tokens[i + 1]))
-            i += 2
-        else:
-            raise _fail(f"I could not understand {tokens[i]!r}. Use 'within N km' or 'limit N'.")
+    radius, limit, i = _parse_tail(tokens, i, 25.0, 100.0)
     return SkillRequest(skill="find_facilities", kinds=kinds, radius_km=radius, limit=limit,
                         emergency=True if emergency else None, **loc)
+
+
+_HAZ_KINDS: tuple[str, ...] = get_args(Kind)
+_HAZ_STATUSES: tuple[str, ...] = get_args(Status)
+_HAZ_KEYS = ("skill", "near", "airfield", "port", "event_id", "kind", "status", "radius_km", "limit")
+_HAZ_WORDS: dict[str, tuple[str, ...] | None] = {
+    "hazard": None, "hazards": None,
+    "fires": ("wildfire", "burnt_area"), "wildfire": ("wildfire", "burnt_area"), "wildfires": ("wildfire", "burnt_area"),
+    "flood": ("flood",), "floods": ("flood",),
+}
+_HAZ_RADIUS_MSG = "radius_km must be a number greater than 0 and at most 500, got {!r}."
+
+
+def _haz_radius(value: Any) -> float:
+    ok = isinstance(value, (int, float)) and not isinstance(value, bool)
+    if ok:
+        try:
+            ok = 0 < float(value) <= 500
+        except (OverflowError, ValueError):
+            ok = False
+    if not ok:
+        raise _fail(_HAZ_RADIUS_MSG.format(value))
+    return float(value)
+
+
+def _haz_values(value: Any, name: str, allowed: tuple[str, ...]) -> tuple[str, ...]:
+    items = _str_list(value, name)
+    if not items or any(x not in allowed for x in items):
+        raise _fail(f"{name} must be one or more of {', '.join(allowed)}.")
+    return tuple(dict.fromkeys(items))
+
+
+def _parse_hazard_data(data: dict) -> SkillRequest:
+    extra = sorted(str(k) for k in data if k not in _HAZ_KEYS)
+    if extra:
+        raise _fail(f"Unknown key(s) in data part: {', '.join(extra)}. Allowed: {', '.join(_HAZ_KEYS)}.")
+    kw = _parse_locator(data, "find_hazards")
+    if data.get("kind") is not None:
+        kw["kinds"] = _haz_values(data["kind"], "kind", _HAZ_KINDS)
+    if data.get("status") is not None:
+        kw["statuses"] = _haz_values(data["status"], "status", _HAZ_STATUSES)
+    radius = _haz_radius(data["radius_km"]) if data.get("radius_km") is not None else 50.0
+    limit = _fac_limit(data["limit"]) if data.get("limit") is not None else 10
+    return SkillRequest(skill="find_hazards", radius_km=radius, limit=limit, **kw)
+
+
+def _is_hazard_head(head: list[str]) -> bool:
+    low = [t.lower() for t in head[:2]]
+    return low[0] in _HAZ_WORDS or (low[0] == "active" and len(low) > 1 and low[1] in _HAZ_WORDS)
+
+
+def _parse_hazard_text(tokens: list[str]) -> SkillRequest:
+    i = 0
+    statuses: tuple[str, ...] | None = None
+    if tokens[0].lower() == "active":
+        statuses = ("active",)
+        i = 1
+    kinds = _HAZ_WORDS[tokens[i].lower()]
+    i += 1
+    loc: dict[str, Any] = {}
+    if i < len(tokens) and tokens[i].lower() == "for":
+        if i + 1 >= len(tokens) or not EVENT_ID_RE.match(tokens[i + 1]):
+            raise _fail("hazards for needs exactly one event id like evt_<26 chars>.")
+        loc = {"event_id": tokens[i + 1]}
+        i += 2
+    elif i < len(tokens) and tokens[i].lower() in ("near", "at", "around"):
+        loc, i = _fac_site(tokens, i + 1)
+    else:
+        raise _fail("I need 'near', 'at' or 'around' and a place (ICAO code, UN/LOCODE or lon,lat) or 'for <event id>'.")
+    radius, limit, i = _parse_tail(tokens, i, 50.0, 500.0)
+    return SkillRequest(skill="find_hazards", kinds=kinds, statuses=statuses, radius_km=radius, limit=limit, **loc)
 
 
 def _parse_data(data: dict) -> SkillRequest:
     if data.get("skill") == "find_facilities":
         return _parse_facility_data(data)
+    if data.get("skill") == "find_hazards":
+        return _parse_hazard_data(data)
     allowed = {"skill", "filter", "limit", "id"}
     extra = sorted(str(k) for k in data if k not in allowed)
     if extra:
         raise _fail(f"Unknown key(s) in data part: {', '.join(extra)}. Allowed: skill, filter, limit, id.")
     skill = data.get("skill")
     if skill is None:
-        raise _fail("The data part needs a 'skill' (query_events, explain_event, watch, status or find_facilities).")
+        raise _fail("The data part needs a 'skill' (query_events, explain_event, watch, status, find_facilities or find_hazards).")
     if skill not in _SKILLS:
-        raise _fail(f"Unknown skill {skill!r}. Use one of: query_events, explain_event, watch, status, find_facilities.")
+        raise _fail(f"Unknown skill {skill!r}. Use one of: query_events, explain_event, watch, status, find_facilities, find_hazards.")
     if skill == "status":
         if len(data) > 1:
             raise _fail("status takes no other fields.")
@@ -327,6 +416,8 @@ def _parse_text(text: str, now: datetime) -> SkillRequest:
     if not tokens:
         raise _fail("I received no request.")
     head = tokens[1:] if tokens[0].lower() in ("find", "show", "list") and len(tokens) > 1 else tokens
+    if _is_hazard_head(head):
+        return _parse_hazard_text(head)
     if head[0].lower() in _KIND_WORDS or head[0].lower() in ("responders", "emergency"):
         return _parse_facility_text(head)
     verb = tokens[0].lower()

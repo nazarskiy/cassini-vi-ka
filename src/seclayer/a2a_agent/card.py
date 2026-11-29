@@ -54,6 +54,12 @@ def build_agent_card(settings: Settings, *, watch_enabled: bool = False) -> Agen
                          ["hospitals near LKPR", "police near FIHEL", "responders for evt_01M8GTAMB0KNQHJ4Q3W2Z5X7YC",
                           '{"skill":"find_facilities","airfield":"LKPR","kind":"hospital","limit":5}'],
                          tags=["facilities", "responders", "air", "maritime"]))
+    skills.append(_skill("find_hazards", "Find nearby hazards",
+                         "Fire and flood hazard zones (EFFIS, GDACS; satellite-derived) near an airfield, port, point or event. "
+                         "Not an official warning.",
+                         ["hazards near LPFR", "fires near FIHEL", "floods near EKCH",
+                          '{"skill":"find_hazards","airfield":"LPFR","kind":"wildfire","limit":5}'],
+                         tags=["hazards", "fire", "flood", "air", "maritime"]))
     skills.append(_skill("status", "Live status",
                          "Live snapshot of monitored airfields and ports: feed health, current counts, baseline ratio, "
                          "watchlisted vessels, events in the last 24 h.",

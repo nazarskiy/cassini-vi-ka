@@ -33,8 +33,8 @@ def settings(tmp_path) -> Settings:
 def build_a2a_app():
     apps = []
 
-    def _build(settings: Settings, facility_store=None, **mount_kw):
-        apps.append(create_app(settings, facility_store=facility_store, extensions=[functools.partial(mount_a2a, **mount_kw)]))
+    def _build(settings: Settings, facility_store=None, hazard_store=None, **mount_kw):
+        apps.append(create_app(settings, facility_store=facility_store, hazard_store=hazard_store, extensions=[functools.partial(mount_a2a, **mount_kw)]))
         return apps[-1]
 
     yield _build

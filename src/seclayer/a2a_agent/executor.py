@@ -18,17 +18,22 @@ from seclayer.a2a_agent.parser import EXAMPLES, NeedInput, parse_message
 from seclayer.a2a_agent.watches import WatchLimitReached, WatchRegistry
 from seclayer.api.status import get_status_cached, status_text
 from seclayer.api.shared_views import (
+    _HAZARD_LABEL,
     compact_event_row,
     compact_facility_row,
+    compact_hazard_row,
     dataset_loaded,
     event_context,
     explain_event_text,
+    explain_hazards,
     facility_row,
     get_facility_store,
+    get_hazard_store,
     resolve_locator,
     responders_lines,
 )
 from seclayer.facilities.model import FacilityQuery
+from seclayer.hazards import HazardQuery
 from seclayer.models import utcnow
 
 logger = logging.getLogger(__name__)
@@ -79,20 +84,23 @@ class SeclayerExecutor(AgentExecutor):
                 def explain_work():
                     ev = store.get(req.event_id)
                     if ev is None:
-                        return None, None
+                        return None, None, None
                     fstore = get_facility_store(self._app.state)
-                    return ev, (event_context(fstore, ev) if dataset_loaded(fstore) else None)
+                    hazards = explain_hazards(get_hazard_store(self._app.state), ev)
+                    return ev, (event_context(fstore, ev) if dataset_loaded(fstore) else None), hazards
 
-                event, ctx = await asyncio.to_thread(explain_work)
+                event, ctx, hazards = await asyncio.to_thread(explain_work)
                 if event is None:
                     await self._safe_terminal(updater.failed, updater.new_agent_message(
                         [new_text_part(f"event_not_found: no event with id {req.event_id}")]))
                     return
-                await updater.add_artifact([new_text_part(explain_event_text(event, ctx)),
+                await updater.add_artifact([new_text_part(explain_event_text(event, ctx, hazards)),
                                             new_data_part({"event": event.model_dump(mode="json")})], name="explanation")
                 await self._safe_terminal(updater.complete)
             elif req.skill == "find_facilities":
                 await self._find_facilities(updater, req)
+            elif req.skill == "find_hazards":
+                await self._find_hazards(updater, req)
             elif req.skill == "status":
                 # Data-part numbers come back as floats (protobuf Struct), e.g. aircraft_now 31.0.
                 status = await asyncio.to_thread(get_status_cached, self._app.state)
@@ -152,6 +160,39 @@ class SeclayerExecutor(AgentExecutor):
                 lines.append(f"- {f['name']} ({f['kind']}, {f['subtype']}) {f['distance_km']:.1f} km{extra}")
             text = f"{data['count']} facilities within {r} km of {label}, nearest first:\n" + "\n".join(lines)
         await updater.add_artifact([new_text_part(text), new_data_part(data)], name="facilities")
+        await self._safe_terminal(updater.complete)
+
+    async def _find_hazards(self, updater: TaskUpdater, req) -> None:
+        state = self._app.state
+
+        def work():
+            centre = resolve_locator(state, near=req.near, airfield=req.airfield, port=req.port, event_id=req.event_id)
+            store = get_hazard_store(state)
+            hits, nxt = store.query(HazardQuery(
+                kinds=list(req.kinds) if req.kinds else None, statuses=list(req.statuses) if req.statuses else None,
+                near=centre, radius_km=req.radius_km, limit=req.limit))
+            rows = [compact_hazard_row(h) for h in hits]
+            return centre, {"center": list(centre), "radius_km": req.radius_km, "event_id": req.event_id,
+                            "count": len(rows), "truncated": nxt is not None, "hazards": rows}
+
+        try:
+            centre, data = await asyncio.to_thread(work)
+        except ValueError as exc:
+            await self._safe_terminal(updater.failed, updater.new_agent_message([new_text_part(str(exc))]))
+            return
+        r = f"{req.radius_km:g}"
+        if not data["hazards"]:
+            text = f"no hazards within {r} km"
+        else:
+            label = (req.airfield or req.port or req.event_id) or f"{centre[0]:g},{centre[1]:g}"
+            lines = []
+            for h in data["hazards"]:
+                status = h["status"] + (f", {h['severity']}" if h["severity"] else "")
+                where = "inside the zone" if h["distance_km"] == 0 else f"{h['distance_km']:.1f} km"
+                lines.append(f"- {_HAZARD_LABEL.get(h['kind'], 'Hazard')} ({status}) {h['name'] or 'unnamed'}, {where}, "
+                             f"observed {h['observed_at'][:16]}Z")
+            text = f"{data['count']} hazards within {r} km of {label}, nearest first:\n" + "\n".join(lines)
+        await updater.add_artifact([new_text_part(text), new_data_part(data)], name="hazards")
         await self._safe_terminal(updater.complete)
 
     async def _watch(self, context: RequestContext, updater: TaskUpdater, req) -> None:

@@ -312,3 +312,9 @@ T36a (implemented 29 Nov):
 - `params.build_hazard_query` imports `HAZARD_KINDS`/`HAZARD_STATUSES` from `shared_views` inside the function (same lazy-import style as `parse_lonlat`).
 - `/v1/hazards/geojson` properties are `hazard_row` minus `geometry` (so they include `distance_km`, null without `near`).
 - Fixture tests: the port test uses catalog ports PTLEI (Leixoes, near Porto) and PTFAO (Faro), the catalog fallback of `resolve_locator`; `test_explain_event_no_snapshot_unchanged` compares against the imported `GOLDEN_EXPLAIN` and `golden_event()` directly.
+
+T36b (implemented 29 Nov):
+- `_parse_locator(data, skill="find_facilities")` takes an optional skill name so the "needs exactly one of near, airfield, port, event_id" message stays byte-identical for facilities and names `find_hazards` for hazards (the spec signature had `data` only).
+- `kind`/`status` data values are validated against `typing.get_args(Kind/Status)` imported from `seclayer.hazards` into the parser (no hard-coded copy); the parser stays pure (no I/O).
+- The executor imports the private `_HAZARD_LABEL` from `shared_views` for the A2A text lines (no public label helper exists); the A2A text for a status with severity reads `(active, high)` without a colon, as in the spec.
+- Tests: `test_a2a_hazards.py` has extra cases (active filter with "inside the zone", limit truncation, ok-but-empty snapshot in explain); the port test uses catalog port PTLEI.
