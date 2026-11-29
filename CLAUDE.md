@@ -24,7 +24,7 @@ On top of it, build a **watchlist-alerts app** that uses only the layer's public
 **Judging:** a third of the score is team fit; business value and the pitch also count. Show a concrete user, real metrics and honest limits.
 
 ## 3. Current state (update after every task)
-- **29 Nov, 14:40** (demo site): LifeGuard favicon (`landing/favicon.svg`, `.ico`, `apple-touch-icon.png`: amber diversion route into a green medical cross) linked from all LifeGuard pages and copied by `scripts/build_cf_site.sh`. Not redeployed.
+- **29 Nov, 14:50** (demo site): favicon is now the team mark `brand/mark.png` (shield, pulse, orbit): `landing/favicon.png` (512), `favicon.ico` (16/32/48), `apple-touch-icon.png` (180); old `favicon.svg` removed. Linked from all landing pages + data-layer animation, copied by `scripts/build_cf_site.sh`. Logos in `brand/`. Not redeployed.
 - **29 Nov, 14:35** (demo site): `presentation/data-layer-animation.html` now scroll-snaps to a second slide, "Potential integrations · Czech Republic" (8 partner cards from `partners/` screenshot, IRIS² marked simulated), and has a vertical diagram for portrait/phone screens (shown below aspect 4:5). Headless Chrome 1440×900 + 390×844: 0 JS errors, no horizontal scroll.
 - **29 Nov, 14:00** (public demo site): the scroll film is now `landing/index.html` (old platform landing moved to `landing/tmp-index.html`); its Lisbon ending links to `presentation/data-layer-animation.html`, restyled to the film's look. `scripts/build_cf_site.sh` → `dist/cf-site/` (film + animation only) for Cloudflare Pages; how-to in [docs/deploy/DEPLOY.md](docs/deploy/DEPLOY.md). Not deployed yet.
 - **29 Nov, 13:50** (weather, T39–T41, Contract §4.9; user ask "add weather data", option 1, minimal tests):
